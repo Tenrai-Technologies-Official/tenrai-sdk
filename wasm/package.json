@@ -1,0 +1,17 @@
+{
+  "name": "tenrai-wasm",
+  "type": "module",
+  "description": "Browser bindings for Tenrai canonical protocol primitives",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "files": [
+    "tenrai_wasm_bg.wasm",
+    "tenrai_wasm.js",
+    "tenrai_wasm.d.ts"
+  ],
+  "main": "tenrai_wasm.js",
+  "types": "tenrai_wasm.d.ts",
+  "sideEffects": [
+    "./snippets/*"
+  ]
+}

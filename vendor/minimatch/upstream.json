@@ -1,0 +1,12 @@
+{
+  "upstream_version": "10.2.6",
+  "registry_url": "https://registry.npmjs.org/minimatch/10.2.6",
+  "upstream_tarball": "https://registry.npmjs.org/minimatch/-/minimatch-10.2.6.tgz",
+  "upstream_integrity": "sha512-vpLQEs+VLCr1nU0BXS07maYoFwlDAH0gngQuuttxIwutDFEMHq2blX+8vpgxDdK3J1PwjCJiep77OitTZ4Ll1A==",
+  "upstream_tarball_sha256": "5a3d2c8074a28229665727e47b8a1090941856a7962905efe05d20d3760355f8",
+  "patched_tarball_sha256": "875c53d09c0a6808e874e8c1f5135a20afad87a855b930f644e76e5d7d13f3b7",
+  "patch_sha256": "ce675792380cb5a97fc3385f59b178ca8a8dd41b6fa034e684b1f5bf91a2e346",
+  "scope": "TypeDoc development dependency only",
+  "upstream_release_version_retained": true,
+  "requires_real_regression_and_documentation_checks": true
+}

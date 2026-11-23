@@ -1,0 +1,24 @@
+node_modules/
+dist/
+docs/api/
+coverage/
+*.tgz
+*.tsbuildinfo
+.last-height
+
+*.log
+npm-debug.log*
+
+.env
+.env.*
+
+.DS_Store
+Thumbs.db
+desktop.ini
+
+.idea/
+.vscode/
+*.swp
+
+# Backport used by TypeDoc.
+!vendor/minimatch/package.tgz

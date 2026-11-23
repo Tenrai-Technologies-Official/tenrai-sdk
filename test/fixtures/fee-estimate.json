@@ -1,0 +1,1 @@
+{"api_version":1,"finalized_height":36106,"max_transaction_mass":95999,"minimum_fee_per_mass":"1","pooled_mass":0,"suggestions":[{"fee_per_mass":"1","mass_ahead":0,"priority":"minimum"},{"fee_per_mass":"2","mass_ahead":0,"priority":"normal"},{"fee_per_mass":"4","mass_ahead":0,"priority":"priority"}]}

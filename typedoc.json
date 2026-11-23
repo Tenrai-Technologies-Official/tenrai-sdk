@@ -1,0 +1,20 @@
+{
+  "$schema": "https://typedoc.org/schema.json",
+  "name": "Tenrai SDK",
+  "entryPoints": ["src/index.ts", "src/verify/index.ts", "src/wallet/index.ts"],
+  "tsconfig": "tsconfig.build.json",
+  "out": "docs/api",
+  "plugin": ["typedoc-plugin-markdown"],
+  "readme": "none",
+  "excludePrivate": true,
+  "excludeInternal": true,
+  "excludeExternals": true,
+  "disableSources": true,
+  "hideGenerator": true,
+  "sort": ["source-order"],
+  "outputFileStrategy": "modules",
+  "parametersFormat": "table",
+  "interfacePropertiesFormat": "table",
+  "typeDeclarationFormat": "table",
+  "enumMembersFormat": "table"
+}
