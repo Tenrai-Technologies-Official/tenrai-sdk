@@ -9,10 +9,10 @@
     "Cargo.lock": "fd239eeef0fe9c978a30345bdda39c548459009f714aa3014533baa2ce59e4f8",
     "Cargo.toml": "8d28ee3f2184bb4bc1e79a5bdbb8943108464cd95c106800c01154c2cc0057e9",
     "config/development.traidag.json": "2e2cb07d47baef802e82f6ff2f662579e81b9d1e55b38271cc3d2bfed828ad6e",
-    "config/mainnet.chain-id": "d5fb9304b77e91334a112b4e69f3fc6c242ca9005b31fac9f600fa90c4257d5e",
+    "config/mainnet.chain-id": "98cff8358bec336ed8b1357b1662c207b596da731f84ed603471f45ec61219fe",
     "config/mainnet.finalized-checkpoint": "51cfd463b6af8a57b3380487f986abf10f137073e9be453e44a7e9a5b4c0e72b",
-    "config/mainnet.genesis-id": "c32caf89f993906a6d4e7ba03e359a37ec52abe1a14ca6d85b6c3e1bc493d43a",
-    "config/mainnet.traidag.json": "a39d00757df907318586d8400a1e3bc8379d7a6ebf46279eba0db12ec64c782c",
+    "config/mainnet.genesis-id": "f805620ac6a5c6066b228a148aea91c22a3db6ad48b4af335dd63628c018d010",
+    "config/mainnet.traidag.json": "b891cd0b6e38255db00553294e29ff16b8400849a7bcaa8c0b1d7b47088f2a6d",
     "config/node.example.json": "c33a097836964328891b3b7c5c02019bdbcbc987e6e186841905d7d448993a9f",
     "config/release-keyset.json": "27f24bd5fb8a3575a59d2e5e78c6e66102c3bc5bca56144503339e40be51274b",
     "crates/auth/Cargo.toml": "14049d8eff3c7aaad926f7a8aacb58d1b9a11e3954f861cee559ba493757984d",
@@ -163,7 +163,7 @@
     "crates/primitives/src/params/economics.rs": "0467e82f2538dd239bf732a73774506169f3c27c19c1443f7acff612c620fbe4",
     "crates/primitives/src/params/mining.rs": "60e8a9b88e8277e242d64d6a71f3764534fe36d473c2fbf097b0853d8453fd57",
     "crates/primitives/src/params/mod.rs": "92ca49c6669b314e8829cc5f190773a66ff9cc21dce5579c679269e4d14e9256",
-    "crates/primitives/src/params/network.rs": "3718ba817f78c4b9dfbe83f36e55845d2ada502678ccccee4ceb08665153ecdc",
+    "crates/primitives/src/params/network.rs": "f693f6ef96b3c13eea1efc3d00ee5d1c85c96b0a7f832473c375dfe06323ddc2",
     "crates/primitives/src/params/node.rs": "a66412a5d85f27027c416f04736a994b03c998841ee08de1c4c53db895383461",
     "crates/primitives/src/params/rule_set.rs": "711d495dfddb4cf59685343e29b00091692af794022d3923aa74bc9b47f99d1b",
     "crates/primitives/src/params/rule_set/tests.rs": "9b6dc0df81a127e56c41f58a7b6f4bc2cf5ff8e5d7f903eee59ea4a04a264f6a",
@@ -1061,7 +1061,7 @@
     "vendor/wasm-bindgen-shared-0.2.108/src/tys.rs": "5c770fca9243824c822e2ea3412b65381ab9eb3ae199bca802cebc3b376cefd8"
   },
   "format": 2,
-  "git_base_revision": "7edbd83bf0d68f054cf2a22be71c805e28bd2690",
+  "git_base_revision": "807d5829d9c108a0b679c0e5b7acc7b353c6fa71",
   "input_scope": "all files of the local packages cargo tree resolves for tenrai-wasm on wasm32, plus workspace, toolchain, packaging and genesis config inputs; build output folders excluded",
   "local_package_roots": [
     "crates/auth/",
@@ -2250,6 +2250,6 @@
     }
   ],
   "revision_kind": "source_tree_sha256",
-  "source_tree_sha256": "66fbdb5dbf9500742305b393b5bc7ff6858f58c9f198f2d0343a8c5c96c136b5",
+  "source_tree_sha256": "98f2f3b4fb8a0492faacb0be15e9a50e5c6ac78da26b5ebf47062345f529a97d",
   "target": "wasm32-unknown-unknown"
 }
