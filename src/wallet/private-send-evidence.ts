@@ -9,6 +9,10 @@ import type { Bindings } from "./runtime.ts";
 const HASH = /^[0-9a-f]{96}$/;
 const HEAD = /^[0-9a-f]{516}$/;
 const PROOF_BYTES = 2 * 1024 * 1024;
+/** Links one bridge answer may carry, as many as a node puts in one answer. */
+const MAX_BRIDGE_LINKS = 64;
+/** One check verifies bridges for this long; the verified anchor stays, and the next check goes on from it. */
+const CHECK_MILLIS = 20_000;
 const CUT_BYTES = 1024 * 1024;
 const ITEMS_BYTES = 256 * 1024;
 
@@ -138,19 +142,23 @@ export function privateSendEvidence(scan: StatementScan, client: TenraiClient, w
       let budgetExhausted = false;
       try {
         const seen = new Set<string>();
+        const deadline = Date.now() + CHECK_MILLIS;
         let ready = false;
-        for (let step = 0; step <= 64; step += 1) {
+        // Every bridge must move the verified anchor on, so the history ahead bounds the steps;
+        // the time of one check bounds how many of them it takes.
+        for (;;) {
           if (signal.aborted) throw signal.reason;
           const request = json(entry.kind === "private_register"
             ? selected.registrationProofRequest!(BigInt(height(at))) : selected.statementProofRequest(BigInt(height(at))), 2048);
           if (request["kind"] === "ready") { ready = true; pending.delete(kind); break; }
           const after = request["after"];
-          budgetExhausted = step === 64 && request["kind"] === "bridge";
-          if (step === 64 || request["kind"] !== "bridge" || request["max_links"] !== 1 || typeof after !== "string" || !HEAD.test(after) || seen.has(after)) {
-            throw new TypeError(step === 64 ? "statement finality history continues on the next check" : "statement finality history did not make bounded progress");
+          const links = request["max_links"];
+          budgetExhausted = Date.now() >= deadline && request["kind"] === "bridge";
+          if (budgetExhausted || request["kind"] !== "bridge" || typeof links !== "number" || !Number.isInteger(links) || links < 1 || links > MAX_BRIDGE_LINKS || typeof after !== "string" || !HEAD.test(after) || seen.has(after)) {
+            throw new TypeError(budgetExhausted ? "statement finality history continues on the next check" : "statement finality history did not make bounded progress");
           }
           seen.add(after);
-          const bridge = await client.privateTransfers.finalityBridge(after, { signal, maxLinks: 1, maxResponseBytes: PROOF_BYTES });
+          const bridge = await client.privateTransfers.finalityBridge(after, { signal, maxLinks: links, maxResponseBytes: PROOF_BYTES });
           await verify(()=>{if(entry.kind==="private_register")selected.takeRegistrationBridge!(JSON.stringify(bridge));
             else selected.takeStatementBridge(JSON.stringify(bridge));});
           progressed += 1;

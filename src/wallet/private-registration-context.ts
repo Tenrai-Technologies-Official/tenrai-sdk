@@ -1,4 +1,5 @@
 import {withFinalityProof} from "./finality-guard.ts";
+import {bridgeLinks} from "./private-scan-driver.ts";
 import type { TenraiClient } from "../client.ts";
 import type { CallOptions } from "../http.ts";
 import type { Network } from "../types/common.ts";
@@ -68,11 +69,11 @@ async function readHead(scan:Scan,client:TenraiClient,call:CallOptions,root:Inst
     const next = await withFinalityProof(root,network,genesis,()=>scan.next());
     if (next === previous) throw new Error("The registration head proof made no progress.");
     previous = next;
-    const request = JSON.parse(next) as { kind: string; after?: string; height?: number };
+    const request = JSON.parse(next) as { kind: string; after?: string; max_links?: number; height?: number };
     if (request.kind === "done") break;
     if(request.kind==="anchor"){const answer=await client.privateTransfers.anchor(call);await withFinalityProof(root,network,genesis,()=>scan.takeAnchor(JSON.stringify(answer)));}
     else if (request.kind === "bridge" && typeof request.after === "string") {
-      const answer=await client.privateTransfers.finalityBridge(request.after,{...call,maxLinks:1,maxResponseBytes:2*1024*1024});
+      const answer=await client.privateTransfers.finalityBridge(request.after,{...call,maxLinks:bridgeLinks(request.max_links),maxResponseBytes:2*1024*1024});
       await withFinalityProof(root,network,genesis,()=>scan.takeBridge(JSON.stringify(answer)));
     } else if (request.kind === "cut_proof" && Number.isSafeInteger(request.height)) {
       const answer=await client.privateTransfers.finalizedCutProof(request.height!,call);

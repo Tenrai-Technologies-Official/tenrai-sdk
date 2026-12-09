@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { after, test } from "node:test";
+import { steppedClock } from "./support/stepped-clock.ts";
 import type { TenraiClient } from "../src/client.ts";
 import { privateSendEvidence, validateStatementSend, type StatementScan } from "../src/wallet/private-send-evidence.ts";
 import type { PrivateSend } from "../src/wallet/private-sends.ts";
@@ -15,6 +16,7 @@ const ENTRY: PrivateSend = { digest: DIGEST, kind: "transfer", route: "transfers
 /** A protocol double isolates scheduling/bounds; Core tests verify real certificates and canonical frames. */
 class Scan implements StatementScan {
   progress = 0;
+  links: unknown = 1;
   needed = 130;
   target = 0;
   attempts: string[] = [];
@@ -35,7 +37,7 @@ class Scan implements StatementScan {
   statementProofRequest(height: bigint): string {
     if (this.target && this.target !== Number(height)) this.progress = 0;
     this.target = Number(height);
-    return this.progress >= this.needed ? JSON.stringify({ kind: "ready" }) : JSON.stringify({ kind: "bridge", after: this.progress.toString(16).padStart(516, "0"), max_links: 1 });
+    return this.progress >= this.needed ? JSON.stringify({ kind: "ready" }) : JSON.stringify({ kind: "bridge", after: this.progress.toString(16).padStart(516, "0"), max_links: this.links });
   }
   takeStatementBridge(answer: string): void {
     if (this.badBridge || JSON.parse(answer).next !== this.progress + 1) throw new Error("invalid bridge");
@@ -48,6 +50,9 @@ class Scan implements StatementScan {
   }
 }
 
+const clock = steppedClock();
+after(() => clock.restore());
+
 function opened(scan: Scan) {
   let unavailableAfter = Infinity;
   const calls: { name: string; maximum: number; links?: number }[] = [];
@@ -55,6 +60,7 @@ function opened(scan: Scan) {
     privateTransfers: {
       finalityBridge: async (_after: string, options: { signal: AbortSignal; maxLinks: number; maxResponseBytes: number }) => {
         calls.push({ name: "bridge", maximum: options.maxResponseBytes, links: options.maxLinks });
+        clock.tick();
         if (scan.progress >= unavailableAfter) throw new Error("404 history not served");
         return { next: scan.progress + 1 };
       },
@@ -125,5 +131,21 @@ test("an impossible receipt height is rejected before any historical context or 
     assert.equal(scan.target, 0);
     assert.equal(scan.progress, 0);
     assert.deepEqual(calls, []);
+  }
+});
+
+test("bridges are asked for with the length the verifier asks, and a length outside 1 to 64 is refused", async () => {
+  const scan = new Scan();
+  scan.links = 64;
+  const { evidence, calls } = opened(scan);
+  const signal = new AbortController().signal;
+  await assert.rejects(evidence.execution(ENTRY, 77, signal), /next check/);
+  assert.ok(calls.filter((call) => call.name === "bridge").every((call) => call.links === 64));
+  for (const invalid of [0, 65, 2.5, "64"]) {
+    const other = new Scan();
+    other.links = invalid;
+    const { evidence: refused } = opened(other);
+    await assert.rejects(refused.execution(ENTRY, 77, signal), /bounded progress/);
+    assert.equal(other.progress, 0);
   }
 });

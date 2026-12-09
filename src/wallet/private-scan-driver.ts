@@ -7,7 +7,7 @@ import type { PrivateInventoryStore } from "./private-inventory-store.ts";
 import { collectInventory,readInventory,writeInventory,type InventoryScan } from "./private-inventory-runtime.ts";
 
 export type PrivateScanRequest=
-  |{kind:"anchor"}|{kind:"bridge";after:string}|{kind:"cut_proof";height:number}
+  |{kind:"anchor"}|{kind:"bridge";after:string;max_links?:number}|{kind:"cut_proof";height:number}
   |{kind:"notes";from:number}|{kind:"spend_proof";from_height:number;at_height:number;root:string}
   |{kind:"spend_keys";at_height:number;after:string|null}
   |{kind:"local_read";generation:string;page:string}|{kind:"local_write";generation:string;page:string}
@@ -29,6 +29,12 @@ export interface PrivateScanDriver {
 }
 function live(context:PrivateScanDriver,call:CallOptions):void{context.assertOpen();call.signal?.throwIfAborted();}
 function notHeld(error:unknown):boolean{return error instanceof TenraiApiError&&error.status===404;}
+/** The links the scan asks for in one bridge answer, one when it names none, at most 64. */
+export function bridgeLinks(asked:unknown):number{
+  if(asked===undefined)return 1;
+  if(typeof asked!=="number"||!Number.isInteger(asked)||asked<1||asked>64)throw new TenraiWalletError("The private scan asked for an invalid bridge length.","invalid");
+  return asked;
+}
 export async function answerPrivateScan(
   context:PrivateScanDriver,request:Exclude<PrivateScanRequest,{kind:"done"}>,call:CallOptions,
 ):Promise<void>{
@@ -55,7 +61,7 @@ export async function answerPrivateScan(
     }
     case"anchor":{const answer=await api.anchor(call);live(context,call);await context.proof(()=>scan.takeAnchor(JSON.stringify(answer)));return;}
     case"bridge":{
-      const answer=await api.finalityBridge(request.after,{...call,maxLinks:1,maxResponseBytes:2*1024*1024});
+      const answer=await api.finalityBridge(request.after,{...call,maxLinks:bridgeLinks(request.max_links),maxResponseBytes:2*1024*1024});
       live(context,call);await context.proof(()=>scan.takeBridge(JSON.stringify(answer)));
       // Each certified bridge advances a bounded durable frontier even before note recovery starts.
       await context.save();return;

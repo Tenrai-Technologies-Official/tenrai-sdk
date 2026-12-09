@@ -1,7 +1,8 @@
 import { testFinality } from "./support/finality.ts";
 import assert from "node:assert/strict";
 import { memorySendsLease } from "./support/private-store.ts";
-import { test } from "node:test";
+import { after, test } from "node:test";
+import { steppedClock } from "./support/stepped-clock.ts";
 import { TenraiClient } from "../src/index.ts";
 import { PrivateNotes, type PrivateNotesStore } from "../src/wallet/private-notes.ts";
 import type { PrivateSend } from "../src/wallet/private-sends.ts";
@@ -15,6 +16,9 @@ function entry(digest: string, frameHex: string, sources: number[]): PrivateSend
   return { digest, kind: "transfer", route: "transfers", amountAtoms: "1", feeAtoms: "1", validUntil: 400,
     frameHex, sources, inputs: [], ownNoteCommitments: [], stage: "pool", time: 1, to: null };
 }
+
+const clock = steppedClock();
+after(() => clock.restore());
 
 /** Exercises real caller/store scheduling. Cryptographic certificates have separate native/WASM tests. */
 class ProtocolFixture {
@@ -67,7 +71,7 @@ test("a permanent missing-history reply permits fresh scan and other receipt wor
   const { fetch, seen } = routedFetch({
     [`GET /v1/private/statements/${A}`]: () => json({ height: 77 }),
     [`GET /v1/private/statements/${B}`]: () => json({ height: 78 }),
-    "GET /v1/finality/bridge": () => pruned ? apiError(404, "not_found", "history not served") : json({ next: scan.progress + 1 }),
+    "GET /v1/finality/bridge": () => { clock.tick(); return pruned ? apiError(404, "not_found", "history not served") : json({ next: scan.progress + 1 }); },
     "GET /v1/finality/cuts/78": () => json({}), "GET /v1/cuts/78": () => json({}), "GET /v1/private/cuts/78": () => json({}),
   });
   const client = new TenraiClient({ url: "http://127.0.0.1:28701/", fetch, retries: 0, requestsPerSecond: 0 });
