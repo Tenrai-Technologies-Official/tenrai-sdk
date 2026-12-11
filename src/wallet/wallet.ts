@@ -479,7 +479,8 @@ export class Wallet {
       }
     }
     const useRecent = this.#recentPublicCoins && !request.include?.length;
-    for (let reuseCoins = useRecent; ; reuseCoins = false) {
+    let reselected = false;
+    payment: for (let reuseCoins = useRecent; ; reuseCoins = false) {
       const context = await publicContext(this.#publicState, client, request, { foreground: true, reuseCoins });
       try {
         if (payments.length > context.rules.maxOutputs - 1) {
@@ -514,8 +515,14 @@ export class Wallet {
         await context.close();
         for (let attempt = 0; attempt < 2; attempt += 1) {
           const certified = await this.#publicEvidence.verifyCoins(client, planned.inputs, context.rules.chainId, validity);
-          const built = await this.#publicEvidence.atCertifiedHead(certified, context.validUntil,
-            () => this.#finish(context, planned, amount, outputs.length, reserve));
+          const built = await this.#publicEvidence.atCertifiedHead(certified, context.validUntil, () => {
+            if (!reselected && planned.inputs.some((coin) => this.#held(coin))) return "reselect" as const;
+            return this.#finish(context, planned, amount, outputs.length, reserve);
+          });
+          if (built === "reselect") {
+            reselected = true;
+            continue payment;
+          }
           if (built) return built;
         }
         throw new TenraiWalletError("A newer certified cut requires a fresh input proof; prepare the payment again.", "rejected");
