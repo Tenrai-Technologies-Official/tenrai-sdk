@@ -118,3 +118,25 @@ test("bridge link count is optional for old callers and bounded for proof caller
   assert.throws(() => client.privateTransfers.finalityBridge(after, { maxLinks: 0 }), RangeError);
   assert.throws(() => client.privateTransfers.finalityBridge(after, { maxLinks: 65 }), RangeError);
 });
+
+test("interactive proofs overtake waiting reads within the same connection cap", async () => {
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<Response>();
+  const order: string[] = [];
+  const transport = new Transport({ maxConcurrent: 1, requestsPerSecond: 0, fetch: async (url) => {
+    order.push(new URL(String(url)).pathname);
+    if (order.length === 1) {
+      started.resolve();
+      return release.promise;
+    }
+    return json({});
+  } });
+  const current = transport.get("/running");
+  await started.promise;
+  const history = transport.get("/history");
+  const proof = transport.get("/proof", undefined, { priority: true });
+  assert.deepEqual(order, ["/running"]);
+  release.resolve(json({}));
+  await Promise.all([current, history, proof]);
+  assert.deepEqual(order, ["/running", "/proof", "/history"]);
+});

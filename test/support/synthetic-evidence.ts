@@ -11,13 +11,14 @@ export const syntheticInputChecks: { chain: string; inputs: string[] }[] = [];
 
 /** Checks the selected inputs against the fake node's own UTXO pages instead of a certified presence proof. */
 export class PublicSendEvidence extends CertifiedEvidence {
-  override async verifyCoins(client: TenraiClient, coins: readonly Coin[], chain: string): Promise<void> {
+  override async verifyCoins(client: TenraiClient, coins: readonly Coin[], chain: string): Promise<bigint | undefined> {
     this.state.assertOpen();
     if (coins.length === 0) return;
     if (coins.length > 8) throw new TypeError("select one to eight public inputs");
     const inputs = coins.map((coin) => coin.transactionId + ":" + coin.outputIndex);
     if (new Set(inputs).size !== inputs.length) throw new TypeError("selected public inputs repeat");
-    if ((await client.transactions.manifest()).chain_id !== chain) throw new TypeError("selected inputs belong to another chain");
+    const manifest = await client.transactions.manifest();
+    if (manifest.chain_id !== chain) throw new TypeError("selected inputs belong to another chain");
     for (const owner of new Set(coins.map((coin) => coin.address))) {
       const held = [];
       for (let cursor: string | undefined; ;) {
@@ -36,5 +37,12 @@ export class PublicSendEvidence extends CertifiedEvidence {
     }
     this.state.assertOpen();
     syntheticInputChecks.push({ chain, inputs });
+    return BigInt(manifest.finalized.height);
+  }
+
+  override async atCertifiedHead<T>(height: bigint | undefined, until: bigint, sign: () => T): Promise<T | undefined> {
+    this.state.assertOpen();
+    if (height === undefined || height >= until) throw new Error("Synthetic payment expired");
+    return sign();
   }
 }

@@ -39,7 +39,7 @@ function view(transaction: string, payloadHex: string, from: string, to: string,
     payload_hex: payloadHex,
     inputs: [{ transaction_id: "00".repeat(48), output_index: 0, spends: { address: from, lock: "", amount: "5" } }],
     outputs: [{ index: 0, amount: "1", address: to, lock: "" }],
-    status: { finalized_cut: { height } },
+    status: { lifecycle: "finalized", finalized_cut: { height } },
     finalized_at_millis: 1_000 + height,
   } as unknown as TransactionView;
 }

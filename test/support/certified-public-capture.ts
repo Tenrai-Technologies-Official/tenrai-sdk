@@ -8,13 +8,13 @@ import {readCertifiedNativeCapture,capturedProofClient,capturedRecord,type Certi
 import type {FinalizedUtxoPresenceResponse} from "../../src/types/mempool.ts";
 
 /** Advisory discovery selects an actual captured owner input; only genuine proof bytes can authorize signing. */
-export async function certifiedPublicFixture(options:{advisoryAmount?:bigint;mutatePresence?:(answer:FinalizedUtxoPresenceResponse)=>void}={}){
+export async function certifiedPublicFixture(options:{advisoryAmount?:bigint;recentPublicCoins?:boolean;mutatePresence?:(answer:FinalizedUtxoPresenceResponse)=>void}={}){
   const capture=readCertifiedNativeCapture(),entry:CertifiedPublicCase=capture.public_cases[0]!;
   const wasm=await protocolBindings(),entropy=Uint8Array.from(Buffer.from(entry.wallet_entropy_hex,"hex"));
   const durable=await durableCapturedOptions(entry.verified_head.chain_id,capture.genesis_manifest);
   let wallet:Wallet;
   try{wallet=await Wallet.fromMnemonic(wasm.mnemonicFromEntropy(entropy),{network:"development",genesisManifest:capture.genesis_manifest,
-    publicCoinStore:testPersistentPublicCoins,finalityStore:await testFinalityGuard(),privateStore:async()=>durable});}
+    ...(options.recentPublicCoins ? { recentPublicCoins: true } : {}), publicCoinStore:testPersistentPublicCoins,finalityStore:await testFinalityGuard(),privateStore:async()=>durable});}
   finally{entropy.fill(0);}
   const fixture=capturedProofClient(entry,options.mutatePresence),owner=wallet.address();
   assert.equal(entry.canonical_coins.length,1);assert.equal(entry.canonical_coins[0]?.address,owner);

@@ -13,6 +13,7 @@ import { TenraiWalletError } from "../errors.ts";
 import type { Network } from "../types/common.ts";
 import type { StakePositionView } from "../types/staking.ts";
 import * as funds from "./funds.ts";
+import { RECENT_PAYMENT_CUTS } from "./context.ts";
 import { DEFAULT_VALIDATOR_CONSENSUS_KEY_INDEX, type KeyChain } from "./keychain.ts";
 import type { MultisigSession } from "./multisig.ts";
 import type { NativeLockSession, NativeLockSpendReview, SignedNativeLockSpend } from "./native-locks.ts";
@@ -26,7 +27,9 @@ function usedIndex(value: unknown): number {
   return value;
 }
 
-/** Account address discovery and signatures share the wallet's single keychain. */
+type CoinRead = { found: funds.Scan; view: PublicCoinView; reused: boolean };
+
+/** Account address discovery and signatures share the wallet's keychain. */
 export class WalletAddresses {
   #used: Record<Branch, number> | undefined;
   #issued = 0;
@@ -37,6 +40,7 @@ export class WalletAddresses {
   #coinInventory:ResumableCoinInventory|undefined;
   #coinCodec:OwnedPublicCoinCodec|undefined;
   #coinChain:string|undefined;
+  #coinScan: { client: TenraiClient; scan: funds.Scan; receive: number; change: number } | undefined;
   readonly #keys: KeyChain;
   readonly coinOptions:Pick<WalletOptions,"publicCoinStore"|"publicCoinMaxCoins"|"publicCoinEventLimit">;
   readonly wasm:Bindings|undefined;
@@ -194,13 +198,16 @@ export class WalletAddresses {
   }
 
   openCoins(client:TenraiClient,found?:funds.Scan,rebuild=false):Promise<PublicCoinView>{
-    return this.#trackCoins(this.#openCoins(client,found,rebuild));
+    return this.#trackCoins(this.#openCoins(client,found,rebuild)).then((read) => read.view);
+  }
+  paymentCoins(client: TenraiClient, anchor: { chain: string; height: number }): Promise<CoinRead> {
+    return this.#trackCoins(this.#openCoins(client, undefined, false, anchor));
   }
   async #trackCoins<T>(work:Promise<T>):Promise<T>{
     this.#coinWorking.add(work);
     try{return await work;}finally{this.#coinWorking.delete(work);}
   }
-  async #openCoins(client:TenraiClient,found?:funds.Scan,rebuild=false):Promise<PublicCoinView>{
+  async #openCoins(client:TenraiClient,found?:funds.Scan,rebuild=false,anchor?: { chain: string; height: number }):Promise<CoinRead>{
     if(this.#closed)throw new TenraiWalletError("The wallet is closed.","rejected");
     const previous=this.#coinTail;let release!:()=>void;
     const gate=new Promise<void>(resolve=>{release=resolve;});this.#coinTail=previous.then(()=>gate);
@@ -211,7 +218,14 @@ export class WalletAddresses {
     this.#coinRelease=stop;
     const assert=()=>{if(!active||this.#closed)throw new TenraiWalletError("The public coin selection lease closed.","rejected");};
     try{
-      const info=await client.node.info();assert();
+      const prior = this.#coinScan;
+      const inventory = this.#coinInventory;
+      if (anchor && prior?.client === client && inventory && this.#coinChain === anchor.chain &&
+          prior.receive === this.floor("receive") && prior.change === this.floor("change") &&
+          anchor.height >= inventory.finalizedHeight && anchor.height - inventory.finalizedHeight <= RECENT_PAYMENT_CUTS) {
+        return { found: prior.scan, view: this.#coinView(inventory, assert, stop), reused: true };
+      }
+      const info=await client.node.info({ priority: anchor !== undefined });assert();
       if(!/^[0-9a-f]{96}$/.test(info.chain_id))throw new TenraiWalletError("Invalid public cache chain identity.","rejected");
       if(this.#coinInventory&&this.#coinChain!==info.chain_id){
         await this.#coinInventory.close();this.#coinInventory=undefined;this.#coinCodec?.close();this.#coinCodec=undefined;
@@ -240,17 +254,32 @@ export class WalletAddresses {
       this.#coinChain=info.chain_id;
       // Restored far-ahead paths also constrain the change index of this exact planning context.
       if(this.#used)for(const branch of ["receive","change"]as const)observed.used[branch]=Math.max(observed.used[branch],this.#used[branch]);
-      assert();const inventory=this.#coinInventory!;
-      const call=<T>(work:()=>Promise<T>):Promise<T>=>this.#trackCoins((async()=>{assert();const value=await work();assert();return value;})());
-      return {get finalizedHeight(){assert();return inventory.finalizedHeight;},
-        get addresses(){assert();return inventory.addresses;},
-        available:()=>call(()=>inventory.available(this.heldKeys())),get:key=>call(()=>inventory.get(key)),visit:take=>call(()=>inventory.visit(take)),
-        largest:(count,address)=>call(()=>inventory.largest(count,address)),consolidation:above=>call(()=>inventory.consolidation(above)),
-        page:query=>call(()=>inventory.page(query)),close:async()=>{stop();}};
+      assert();
+      this.#coinScan = { client, scan: observed, receive: this.floor("receive"), change: this.floor("change") };
+      return { found: observed, view: this.#coinView(this.#coinInventory, assert, stop), reused: false };
     }catch(error){
-      const cache=this.#coinInventory;this.#coinInventory=undefined;this.#coinChain=undefined;
+      const cache=this.#coinInventory;this.#coinInventory=undefined;this.#coinChain=undefined;this.#coinScan=undefined;
       await cache?.close().catch(()=>{});this.#coinCodec?.close();this.#coinCodec=undefined;stop();throw error;
     }
+  }
+  #coinView(inventory: ResumableCoinInventory, assert: () => void, stop: () => void): PublicCoinView {
+    const call = <T>(work: () => Promise<T>): Promise<T> => this.#trackCoins((async () => {
+      assert();
+      const result = await work();
+      assert();
+      return result;
+    })());
+    return {
+      get finalizedHeight() { assert(); return inventory.finalizedHeight; },
+      get addresses() { assert(); return inventory.addresses; },
+      available: () => call(() => inventory.available(this.heldKeys())),
+      get: (key) => call(() => inventory.get(key)),
+      visit: (take) => call(() => inventory.visit(take)),
+      largest: (count, address) => call(() => inventory.largest(count, address)),
+      consolidation: (above) => call(() => inventory.consolidation(above)),
+      page: (query) => call(() => inventory.page(query)),
+      close: async () => { stop(); },
+    };
   }
   async close():Promise<void>{
     this.#closed=true;this.#coinRelease?.();await this.#coinTail;

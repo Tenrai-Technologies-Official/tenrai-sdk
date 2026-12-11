@@ -80,3 +80,22 @@ test("an RPC fee-rule poison cannot raise the signed ordinary fee above the loca
     assert.equal(f.counts().submissions,0);
   }finally{await f.close();}
 });
+
+test("recent inventory skips the address scan but still certifies each selected output", { timeout: 60_000 }, async () => {
+  const f = await certifiedPublicFixture({ recentPublicCoins: true });
+  try {
+    await f.wallet.balance(f.client);
+    let scans = 0;
+    const balances = f.routes["POST /v1/address/balances"]!;
+    f.routes["POST /v1/address/balances"] = (request) => { scans++; return balances(request); };
+    const request = { to: f.wallet.address(5), amount: f.amount / 4n, feePerMass: BigInt(f.entry.manifest.minimum_fee_per_mass) };
+    const prepared = await f.wallet.prepare(f.client, request);
+    assert.equal(prepared.amount, request.amount);
+    assert.equal(scans, 0);
+    assert.equal(f.counts().presenceReads, 1);
+    await assert.rejects(f.wallet.prepare(f.client, { ...request, amount: f.amount + 1n }));
+    assert.ok(scans > 0, "an insufficient cached amount must trigger a fresh scan");
+    assert.equal(f.counts().presenceReads, 1);
+    assert.equal(f.counts().submissions, 0);
+  } finally { await f.close(); }
+});

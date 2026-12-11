@@ -8,10 +8,13 @@ import type { Branch, FeeOptions, SentTransfer } from "./types.ts";
 
 export const NETWORKS: readonly Network[] = ["mainnet", "testnet", "testnet100", "development"];
 
+export const RECENT_PAYMENT_CUTS = 2;
+
 export interface Context {
   protocol: ProtocolRules;
   rules: Rules;
   scan: Scan;
+  reusedCoins?: boolean;
   /** At most 512 largest unreserved coins, only for bounded consolidation windows. */
   coins: Coin[];
   inventory:PublicCoinView;

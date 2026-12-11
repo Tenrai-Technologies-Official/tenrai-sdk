@@ -91,12 +91,12 @@ export async function scan(
 }
 
 /** Addresses whose key the chain already knows can sign without carrying the 1952-byte public key. */
-export async function registered(client: TenraiClient, addresses: string[]): Promise<Set<string>> {
+export async function registered(client: TenraiClient, addresses: string[], call?: import("../http.ts").CallOptions): Promise<Set<string>> {
   const usable = new Set<string>();
   for (let start = 0; start < addresses.length; start += BATCH) {
     let answer;
     try {
-      answer = await client.keys.registered(addresses.slice(start, start + BATCH));
+      answer = await client.keys.registered(addresses.slice(start, start + BATCH), call);
     } catch (error) {
       // A server without the key registry route still takes inline keys; they only cost more.
       if (error instanceof TenraiApiError && error.code === "not_found") {

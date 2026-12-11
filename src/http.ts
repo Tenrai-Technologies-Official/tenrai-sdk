@@ -69,6 +69,8 @@ export interface TransportOptions {
 
 export interface CallOptions {
   signal?: AbortSignal;
+  /** Serve this request ahead of waiting reads within the same limits. */
+  priority?: boolean;
   /** Override the request timeout for this call. */
   timeoutMillis?: number;
   /** Response byte limit for this call, within the client cap. */
@@ -85,14 +87,15 @@ interface Request {
   /** Submission retries require an explicit 429 or 503 response. */
   repeat: "reads" | "refusals";
   signal?: AbortSignal | undefined;
+  priority?: boolean | undefined;
   timeoutMillis?: number | undefined;
   maxResponseBytes?: number | undefined;
   text?: boolean;
   unsigned?: boolean;
 }
 
-function callLimits(options: CallOptions | undefined): Pick<Request, "signal" | "timeoutMillis" | "maxResponseBytes"> {
-  return { signal: options?.signal, timeoutMillis: options?.timeoutMillis, maxResponseBytes: options?.maxResponseBytes };
+function callLimits(options: CallOptions | undefined): Pick<Request, "signal" | "priority" | "timeoutMillis" | "maxResponseBytes"> {
+  return { signal: options?.signal, priority: options?.priority, timeoutMillis: options?.timeoutMillis, maxResponseBytes: options?.maxResponseBytes };
 }
 
 export class Transport {
@@ -245,7 +248,7 @@ export class Transport {
       headers.set(NONCE_HEADER, nonce);
     }
     const lane = request.repeat === "refusals" ? this.#submissions : this.#reads;
-    const release = await lane.enter(signal).catch((error: unknown) => { if (signal.aborted) throw interrupted(); throw error; });
+    const release = await lane.enter(signal, request.priority).catch((error: unknown) => { if (signal.aborted) throw interrupted(); throw error; });
     let response: Response;
     let bytes: Uint8Array;
     try {

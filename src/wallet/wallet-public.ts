@@ -6,7 +6,7 @@ import { isFinal } from "../sockets/status.ts";
 import type { FeePriority } from "../types/chain.ts";
 import type { Network } from "../types/common.ts";
 import type { TransactionLifecycle } from "../types/transaction.ts";
-import type { Context } from "./context.ts";
+import { RECENT_PAYMENT_CUTS, type Context } from "./context.ts";
 import * as funds from "./funds.ts";
 import type { KeyChain } from "./keychain.ts";
 import { VALIDITY_CUTS, feeRate } from "./plan.ts";
@@ -35,6 +35,7 @@ export interface PublicWalletState {
   beforeSubmit(until:bigint):Promise<void>;
   scan(client: TenraiClient): Promise<funds.Scan>;
   openCoins(client:TenraiClient,found:funds.Scan):Promise<PublicCoinView>;
+  paymentCoins(client: TenraiClient, anchor: { chain: string; height: number }): Promise<{ found: funds.Scan; view: PublicCoinView; reused: boolean }>;
   resend(client: TenraiClient): Promise<string[]>;
   closed(): boolean;
   failRestore(): void;
@@ -91,7 +92,7 @@ export async function resendPublic(state: PublicWalletState, client: TenraiClien
   return taken;
 }
 
-export async function publicContext(state: PublicWalletState, client: TenraiClient, fee: FeeOptions): Promise<Context> {
+export async function publicContext(state: PublicWalletState, client: TenraiClient, fee: FeeOptions, { foreground = false, reuseCoins = false } = {}): Promise<Context> {
   state.assertOpen();
   if (fee.feePerMass !== undefined && (typeof fee.feePerMass !== "bigint" || fee.feePerMass <= 0n)) {
     throw new TenraiWalletError("feePerMass must be a positive bigint of atoms", "invalid");
@@ -99,63 +100,74 @@ export async function publicContext(state: PublicWalletState, client: TenraiClie
   if (fee.priority !== undefined && !PRIORITIES.includes(fee.priority)) {
     throw new TenraiWalletError("priority must be minimum, normal or priority", "invalid");
   }
-  await state.resend(client).catch(() => []);
-  const [manifest, firstEstimate, found] = await Promise.all([
-    client.transactions.manifest(),
-    fee.feePerMass === undefined && fee.priority !== "minimum" ? client.fees.estimate() : undefined,
-    state.scan(client),
-  ]);
+  if (!foreground) await state.resend(client).catch(() => []);
+  const call = { priority: foreground };
+  const estimateFee = fee.feePerMass === undefined && fee.priority !== "minimum";
+  const [manifest, fresh] = await Promise.all([client.transactions.manifest(call), reuseCoins ? undefined : state.scan(client)]);
   let protocol = new ProtocolRules(state.wasm, manifest);
   let { rules } = protocol;
   if (rules.network !== state.network) {
     throw new TenraiWalletError(`this wallet is for ${state.network}, the node runs ${rules.network}`, "wrong-network");
   }
-  const inventory=await state.openCoins(client,found);
+  const { found, view: inventory, reused } = fresh
+    ? { found: fresh, view: await state.openCoins(client, fresh), reused: false }
+    : await state.paymentCoins(client, { chain: manifest.chain_id, height: manifest.finalized.height });
   try {
-  const latest=await client.transactions.manifest();
-  if(latest.chain_id!==manifest.chain_id||latest.network!==manifest.network||latest.params_hash!==manifest.params_hash)throw new TenraiWalletError("The network changed during public coin recovery.","wrong-network");
-  protocol=new ProtocolRules(state.wasm,latest);rules=protocol.rules;
-  const estimate=firstEstimate===undefined?undefined:await client.fees.estimate();
-  const present=new Set<string>();
-  // Check only the inputs in the retained journal.
-  for(const key of new Set([...state.pending.keys(),...[...state.open.values()].flatMap(entry=>entry.spends.map(spend=>spend.key))])){
-    if(await inventory.get(key))present.add(key);
-  }
-  // Verified reconciliation releases the original transaction's reservations.
-  // A missing indexed input can pause retries. Keep the original artifact.
-  let publicChanged = false;
-  for (const entry of state.open.values()) {
-    if (entry.spends.some((spend) => state.keys.path(spend.address) !== undefined && !present.has(spend.key))) {
-      if (entry.needsReview) {
-        if (!entry.resendPaused) publicChanged = true;
-        entry.resendPaused = true;
-      } else { entry.needsReview=true;entry.resendPaused=true;publicChanged=true; }
+    const [latest, estimate] = await Promise.all([client.transactions.manifest(call), estimateFee ? client.fees.estimate(call) : undefined]);
+    if(latest.chain_id!==manifest.chain_id||latest.network!==manifest.network||latest.params_hash!==manifest.params_hash)throw new TenraiWalletError("The network changed during public coin recovery.","wrong-network");
+    if (reused && (latest.finalized.height < inventory.finalizedHeight ||
+        latest.finalized.height - inventory.finalizedHeight > RECENT_PAYMENT_CUTS)) {
+      await inventory.close();
+      return publicContext(state, client, fee, { foreground });
     }
+    protocol = new ProtocolRules(state.wasm, latest);
+    rules = protocol.rules;
+    if (!reused) {
+      const present=new Set<string>();
+      // Check only the inputs in the retained journal.
+      for(const key of new Set([...state.pending.keys(),...[...state.open.values()].flatMap(entry=>entry.spends.map(spend=>spend.key))])){
+        if(await inventory.get(key))present.add(key);
+      }
+      // Verified reconciliation releases the original transaction's reservations.
+      // A missing indexed input can pause retries. Keep the original artifact.
+      let publicChanged = false;
+      for (const entry of state.open.values()) {
+        if (entry.spends.some((spend) => state.keys.path(spend.address) !== undefined && !present.has(spend.key))) {
+          if (entry.needsReview) {
+            if (!entry.resendPaused) publicChanged = true;
+            entry.resendPaused = true;
+          } else { entry.needsReview=true;entry.resendPaused=true;publicChanged=true; }
+        }
+      }
+      if (publicChanged) await state.save();
+    }
+    state.assertOpen();
+    const referenced = await funds.registered(client, found.held.map(entry=>entry.address), call);
+    const floor = rules.minimumFeePerMass;
+    const feePerMass =
+      fee.feePerMass === undefined
+        ? feeRate(fee.priority ?? "normal", estimate, rules)
+        : fee.feePerMass > floor
+          ? fee.feePerMass
+          : floor;
+    const window = VALIDITY_CUTS < rules.maxValidityCuts ? VALIDITY_CUTS : rules.maxValidityCuts;
+    return {
+      protocol,
+      rules,
+      scan: found,
+      reusedCoins: reused,
+      coins:await inventory.largest(512),
+      inventory,
+      close:()=>inventory.close(),
+      referenced,
+      feePerMass,
+      validFrom: rules.finalizedHeight,
+      validUntil: rules.finalizedHeight + window,
+    };
+  } catch (error) {
+    await inventory.close().catch(() => {});
+    throw error;
   }
-  if (publicChanged) await state.save();
-  state.assertOpen();
-  const referenced = await funds.registered(client, found.held.map(entry=>entry.address));
-  const floor = rules.minimumFeePerMass;
-  const feePerMass =
-    fee.feePerMass === undefined
-      ? feeRate(fee.priority ?? "normal", estimate, rules)
-      : fee.feePerMass > floor
-        ? fee.feePerMass
-        : floor;
-  const window = VALIDITY_CUTS < rules.maxValidityCuts ? VALIDITY_CUTS : rules.maxValidityCuts;
-  return {
-    protocol,
-    rules,
-    scan: found,
-    coins:await inventory.largest(512),
-    inventory,
-    close:()=>inventory.close(),
-    referenced,
-    feePerMass,
-    validFrom: rules.finalizedHeight,
-    validUntil: rules.finalizedHeight + window,
-  };
-  }catch(error){await inventory.close().catch(()=>{});throw error;}
 }
 
 /** Commit the input reservations before exporting the signed bytes. */

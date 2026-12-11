@@ -8,6 +8,8 @@ import type { TransactionLifecycle } from "../types/transaction.ts";
 export type Branch = "receive" | "change";
 
 export interface WalletOptions {
+  /** Choose payment inputs from up to two cuts of cached coins, then certify them before signing. */
+  recentPublicCoins?: boolean;
   /** Durable finality guard shared by all accounts of this wallet root. */
   finalityStore?:FinalityGuardStore;
   /** Authenticated coin cache. Node.js callers supply a dedicated disk adapter. */
