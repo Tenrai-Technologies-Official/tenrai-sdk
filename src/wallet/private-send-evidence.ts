@@ -1,3 +1,4 @@
+import { FINALITY_BYTES } from "./private-scan-driver.ts";
 import type {FinalityProof} from "./finality-guard.ts";
 import {validateOwnNoteCommitments} from "./private-send-records.ts";
 import { registrationInspectionMetadata } from "./private-registration.ts";
@@ -158,14 +159,14 @@ export function privateSendEvidence(scan: StatementScan, client: TenraiClient, w
             throw new TypeError(budgetExhausted ? "statement finality history continues on the next check" : "statement finality history did not make bounded progress");
           }
           seen.add(after);
-          const bridge = await client.privateTransfers.finalityBridge(after, { signal, maxLinks: links, maxResponseBytes: PROOF_BYTES });
+          const bridge = await client.privateTransfers.finalityBridge(after, { signal, maxLinks: links, maxResponseBytes: FINALITY_BYTES });
           await verify(()=>{if(entry.kind==="private_register")selected.takeRegistrationBridge!(JSON.stringify(bridge));
             else selected.takeStatementBridge(JSON.stringify(bridge));});
           progressed += 1;
         }
         if (!ready) throw new TypeError("statement finality history is incomplete");
         const [proof, cut, items] = await Promise.all([
-          client.privateTransfers.finalizedCutProof(at, { signal, maxResponseBytes: PROOF_BYTES }),
+          client.privateTransfers.finalizedCutProof(at, { signal, maxResponseBytes: FINALITY_BYTES }),
           client.cuts.get(at, { signal, maxResponseBytes: CUT_BYTES }),
           client.privateTransfers.cutItems(at, { signal, maxResponseBytes: ITEMS_BYTES }),
         ]);

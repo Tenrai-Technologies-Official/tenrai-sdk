@@ -6,6 +6,8 @@ import type { PrivateLocalScanStore } from "./private-local-store.ts";
 import type { PrivateInventoryStore } from "./private-inventory-store.ts";
 import { collectInventory,readInventory,writeInventory,type InventoryScan } from "./private-inventory-runtime.ts";
 
+export const FINALITY_BYTES = 6 * 1024 * 1024 + 64 * 1024;
+
 export type PrivateScanRequest=
   |{kind:"anchor"}|{kind:"bridge";after:string;max_links?:number}|{kind:"cut_proof";height:number}
   |{kind:"notes";from:number}|{kind:"spend_proof";from_height:number;at_height:number;root:string}
@@ -61,12 +63,12 @@ export async function answerPrivateScan(
     }
     case"anchor":{const answer=await api.anchor(call);live(context,call);await context.proof(()=>scan.takeAnchor(JSON.stringify(answer)));return;}
     case"bridge":{
-      const answer=await api.finalityBridge(request.after,{...call,maxLinks:bridgeLinks(request.max_links),maxResponseBytes:2*1024*1024});
+      const answer=await api.finalityBridge(request.after,{...call,maxLinks:bridgeLinks(request.max_links),maxResponseBytes:FINALITY_BYTES});
       live(context,call);await context.proof(()=>scan.takeBridge(JSON.stringify(answer)));
       // Each certified bridge advances a bounded durable frontier even before note recovery starts.
       await context.save();return;
     }
-    case"cut_proof":{const answer=await api.finalizedCutProof(request.height,call);live(context,call);await context.proof(()=>scan.takeCutProof(JSON.stringify(answer)));return;}
+    case"cut_proof":{const answer=await api.finalizedCutProof(request.height,{...call,maxResponseBytes:FINALITY_BYTES});live(context,call);await context.proof(()=>scan.takeCutProof(JSON.stringify(answer)));return;}
     case"notes":{
       let page;
       try{page=await api.notes({...call,from:request.from,limit:512});}

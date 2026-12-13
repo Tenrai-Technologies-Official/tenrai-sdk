@@ -1,18 +1,18 @@
 {
-  "format": 1,
-  "package": "tenrai-wasm",
-  "version": "0.1.0",
-  "revision": "6311118e5f2bbbf1ca6d9f8173fcae795f2aba9b6f1c2428bc0cd1e078d8687a",
-  "api_version": 1,
-  "protocol_profile": "tenrai-wire-v1",
-  "assets": {
-    "module": {
-      "file": "tenrai_wasm.js",
-      "sha256": "2cb1a24eeb1499b5b793622cdd380397014e12bae23c4620d70aefa649901d11"
-    },
-    "wasm": {
-      "file": "tenrai_wasm_bg.wasm",
-      "sha256": "edb78d746f29641bbed9c402560b5db45954ac49278e6b0913f040b8242f5883"
-    }
-  }
+    "format":  1,
+    "package":  "tenrai-wasm",
+    "version":  "0.1.0",
+    "revision":  "2283c63a395cb36a349f15859ca61511eb20aeceb33cc2340fd61d980faa4645",
+    "api_version":  1,
+    "protocol_profile":  "tenrai-wire-v1",
+    "assets":  {
+                   "module":  {
+                                  "file":  "tenrai_wasm.js",
+                                  "sha256":  "2cb1a24eeb1499b5b793622cdd380397014e12bae23c4620d70aefa649901d11"
+                              },
+                   "wasm":  {
+                                "file":  "tenrai_wasm_bg.wasm",
+                                "sha256":  "ed38ea833c2e532e8c01d37fabd6c7b8d46a936fc73da49e5638bf3450ccdc86"
+                            }
+               }
 }

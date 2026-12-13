@@ -87,8 +87,8 @@ test("old receipts make bounded progress across calls without resetting the exac
   assert.equal((await evidence.execution(ENTRY, 77, signal)).digest, DIGEST);
   assert.equal(scan.progress, 130);
   assert.equal(evidence.pending(), undefined);
-  assert.ok(calls.filter((call) => call.name === "bridge").every((call) => call.links === 1 && call.maximum === 2 * 1024 * 1024));
-  assert.deepEqual(calls.slice(-3).map((call) => [call.name, call.maximum]), [["proof", 2 * 1024 * 1024], ["cut", 1024 * 1024], ["items", 256 * 1024]]);
+  assert.ok(calls.filter((call) => call.name === "bridge").every((call) => call.links === 1 && call.maximum === 6 * 1024 * 1024 + 64 * 1024));
+  assert.deepEqual(calls.slice(-3).map((call) => [call.name, call.maximum]), [["proof", 6 * 1024 * 1024 + 64 * 1024], ["cut", 1024 * 1024], ["items", 256 * 1024]]);
 });
 
 test("pruned or invalid history clears the refresh fence while the caller retains the original pending payment", async () => {
