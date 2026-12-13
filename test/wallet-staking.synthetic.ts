@@ -51,6 +51,7 @@ test("unbond and withdraw follow the position's state and nonce", async () => {
   await accept(routes);
   const positionId = "cd".repeat(48);
   let state = "bonded";
+  let kind = "delegated";
   const position = () => ({
     position_id: positionId,
     validator_id: "ab".repeat(48),
@@ -58,7 +59,7 @@ test("unbond and withdraw follow the position's state and nonce", async () => {
     reward_address: wallet.address(0),
     principal: "100000000",
     position_nonce: 3,
-    kind: "delegated",
+    kind,
     state,
     future_rewards_eligible: state === "bonded",
     exit_request_height: null,
@@ -75,11 +76,24 @@ test("unbond and withdraw follow the position's state and nonce", async () => {
       next_cursor: null,
     });
   const client = direct(routes);
+  const ownPositions = routes["POST /v1/staking/positions"];
+  routes["POST /v1/staking/positions"] = () => json({
+    api_version: 1, finalized_height: 100, next_cursor: null,
+    positions: [{ ...position(), owner_address: wallet.address(999), position_id: "ef".repeat(48) }, position()],
+  });
   assert.deepEqual((await wallet.positions(client)).map((entry) => entry.position_id), [positionId]);
+  routes["POST /v1/staking/positions"] = ownPositions;
   await assert.rejects(wallet.withdraw(client, { positionId }), { code: "invalid" });
+  kind = "self_bond";
+  await assert.rejects(wallet.unbond(client, { positionId }), /validator exit/);
+  kind = "delegated";
+  state = "exit_requested";
+  await assert.rejects(wallet.unbond(client, { positionId }), /already unbonding/);
+  state = "bonded";
   const unbonding = await wallet.unbond(client, { positionId });
   assert.equal(unbonding.amount, 0n);
   state = "withdrawable";
+  kind = "self_bond";
   const withdrawn = await wallet.withdraw(client, { positionId });
   assert.equal(withdrawn.amount, 100_000_000n);
   assert.equal(withdrawn.change + withdrawn.fee, 300_000_000n, "the unbond spent the larger coin, the withdrawal the other and the principal");

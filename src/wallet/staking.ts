@@ -318,7 +318,10 @@ export async function position(desk: Desk, client: TenraiClient, request: Positi
   try{
   const { position } = detail;
   const owner = desk.owner(context, position.owner_address);
-  if (kind === "unbond" && (position.state === "unbonding" || position.state === "withdrawable")) {
+  if (kind === "unbond" && position.kind !== "delegated") {
+    throw new TenraiWalletError("a self-bond requires a validator exit", "invalid");
+  }
+  if (kind === "unbond" && position.state !== "bonded") {
     throw new TenraiWalletError("the position is already unbonding", "invalid");
   }
   if (kind === "withdraw" && position.state !== "withdrawable") {

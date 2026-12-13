@@ -284,7 +284,9 @@ test("staking validates attendance, jail, and activity metadata from a remote se
     json(list({ ...validator, last_attendance_epoch: -1 })),
     json(list({ ...validator, jailed_until_epoch: -1 })),
     json(list({ ...validator, is_active: "yes" })),
+    json(list({ ...validator, is_active: true, inactive_reasons: ["jailed"] })),
     json(list({ ...validator, is_active: false, inactive_reasons: [] })),
+    json({ ...list({ ...validator, accepting_delegations: false }), live_positions: 65_536, available_position_slots: 0 }),
     json(list({ ...validator, is_active: false, inactive_reasons: ["jailed", "exit_requested"] })),
     json(list({ ...validator, is_active: false, inactive_reasons: ["unavailable"] })),
     json(list({ ...validator, is_active: false, inactive_reasons: ["exit_requested", "jailed"] })),
@@ -300,6 +302,8 @@ test("staking validates attendance, jail, and activity metadata from a remote se
   await assert.rejects(client.staking.validators(), /jailed_until_epoch/);
   await assert.rejects(client.staking.validators(), /is_active/);
   await assert.rejects(client.staking.validators(), /is_active/);
+  assert.equal((await client.staking.validators()).validators[0]?.is_active, false);
+  assert.equal((await client.staking.validators()).validators[0]?.accepting_delegations, false);
   await assert.rejects(client.staking.validators(), /inactive_reasons/);
   await assert.rejects(client.staking.validators(), /inactive_reasons/);
   assert.deepEqual(
