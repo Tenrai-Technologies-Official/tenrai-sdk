@@ -352,6 +352,12 @@ export class ResumableCoinInventory{
     return available;
   }
   async page(query:PublicCoinQuery={}):Promise<PublicCoinPage>{this.#complete();return this.#store.page(query);}
+  async largestPage(query: import("./public-coin-store.ts").PublicLargestCoinQuery) {
+    this.#complete();
+    const page = await this.#store.largestPage(query);
+    this.#complete();
+    return page;
+  }
   async visit(take:(coin:PublicCoin)=>boolean|void){
     this.#complete();let after:string|undefined;
     for(;;){const page=await this.#store.page({after,limit:PAGE});this.#complete();

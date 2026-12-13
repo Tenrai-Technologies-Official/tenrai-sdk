@@ -436,6 +436,8 @@ export class Wallet {
       {
         root: () => this.#keys.root(),
         owns: (address) => this.owns(address),
+        primaryAddress: () => this.address(),
+        cachedAmounts: (after) => this.#addresses.cachedAmounts(after),
         activity: (target, options) => this.activity(target, options),
         outputs: (target,options) => this.outputs(target,options),
         send: (target, request) => this.send(target, request),

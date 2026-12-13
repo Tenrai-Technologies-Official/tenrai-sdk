@@ -2,7 +2,7 @@
     "format":  1,
     "package":  "tenrai-wasm",
     "version":  "0.1.0",
-    "revision":  "2283c63a395cb36a349f15859ca61511eb20aeceb33cc2340fd61d980faa4645",
+    "revision":  "7ec158803eebe0aa274ef73655999350daa635ee8fbbe15f09561af2974327f7",
     "api_version":  1,
     "protocol_profile":  "tenrai-wire-v1",
     "assets":  {

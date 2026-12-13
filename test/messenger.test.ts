@@ -140,3 +140,56 @@ test("chat frames are never payload text, and the chat rule allows only plain li
   }
   assert.equal(isChatText("ok \u{1f469}\u{1f3fd}‍\u{1f4bb}"), true);
 });
+
+test("restores older encrypted frames independently of the activity page and reopens them offline", async () => {
+  const local = "trai1" + "q".repeat(75), peer = "trai1" + "p".repeat(75);
+  const items = (vectors.frames as { transaction: string; payload_hex: string; from: string; text: string }[]).map((frame, i) => {
+    const sent = frame.from === "alice";
+    const tx = view(frame.transaction, frame.payload_hex, sent ? local : peer, sent ? peer : local, 10 + i);
+    tx.status.transaction_id = frame.transaction;
+    return tx;
+  });
+  const calls: string[] = [];
+  const host = {
+    root: () => walletRoot, owns: (address: string) => address === local,
+    activity: async () => [{ transactionId: items[3]!.transaction_id, height: 13, received: 1n, spent: 0n, sources: ["regular" as const] }],
+    outputs: async () => [], send: async () => { throw Error("unexpected send"); },
+  };
+  const walletRoot = root(vectors.alice.entropy);
+  const client = {
+    address: { history: async (owner: string) => ({
+      address: owner, indexed_height: 20, next_cursor: null,
+      events: items.map((item, i) => ({ kind: i % 2 ? "received" : "spent", amount: "1", source: "regular",
+        finalized_height: 10 + i, transaction_id: item.transaction_id, outpoint: { transaction_id: item.transaction_id },
+      })).reverse(),
+    }) },
+    transactions: { get: async (id: string) => { calls.push(id); return items.find((entry) => entry.transaction_id === id); } },
+  } as unknown as TenraiClient;
+  const messenger = new Messenger(host, client);
+  const expected = vectors.frames.map((frame: { text: string }) => frame.text);
+  const texts = (chat: { messages: readonly { text: string | null }[] }) => chat.messages.map((entry) => entry.text);
+  assert.deepEqual(texts((await messenger.chats())[0]!), expected);
+  assert.equal(calls.length, 4);
+  const restored = new Messenger(host, {} as TenraiClient);
+  restored.importFrames(messenger.exportFrames());
+  assert.deepEqual(texts(restored.cachedChats()[0]!), expected);
+  assert.deepEqual(texts((await restored.chats())[0]!), expected);
+  assert.equal(calls.length, 4);
+  const pages: bigint[] = [];
+  const offline = new Messenger({
+    ...host, activity: async () => { throw Error("index disabled"); },
+    cachedAmounts: async (after) => {
+      pages.push(after.amount);
+      const first = after.amount === 2n;
+      return {
+        coins: [{ address: local, outputIndex: 0, transactionId: items[first ? 1 : 3]!.transaction_id, amount: 1n, height: first ? 11 : 13 }],
+        nextAfter: first ? { amount: 1n, key: "3".repeat(104) } : null,
+      };
+    },
+  }, { transactions: client.transactions } as TenraiClient);
+  offline.importFrames(messenger.exportFrames().slice(0, 3));
+  assert.deepEqual(texts((await offline.chats({ historyUnavailable: true }))[0]!), expected);
+  assert.deepEqual(pages, [2n, 1n]);
+  await offline.chats({ historyUnavailable: true });
+  assert.deepEqual(calls.slice(4), [items[3]!.transaction_id]);
+});

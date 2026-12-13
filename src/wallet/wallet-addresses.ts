@@ -288,6 +288,15 @@ export class WalletAddresses {
     try{await cache?.close();}finally{this.#coinCodec?.close();this.#coinCodec=undefined;}
   }
 
+  async cachedAmounts(after: import("./public-coin-store.ts").PublicAmountCursor) {
+    await this.#coinTail;
+    const cache = this.#coinInventory;
+    if (this.#closed || !cache || this.#coinRelease) return { coins: [], nextAfter: null };
+    const page = await this.#trackCoins(cache.largestPage({ after, limit: 256 }));
+    if (this.#closed || cache !== this.#coinInventory) return { coins: [], nextAfter: null };
+    return page;
+  }
+
   /** The largest available outputs, at most 256. Use outputPage to traverse the complete inventory. */
   async outputs(client:TenraiClient,options:{limit?:number;address?:string}={}):Promise<WalletOutput[]>{
     const limit=options.limit??256;

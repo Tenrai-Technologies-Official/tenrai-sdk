@@ -6,7 +6,7 @@
   },
   "files": {
     ".cargo/config.toml": "5063e92423bca42290f536c124d0231fa70c351f4989157213fd318646b83371",
-    "Cargo.lock": "7e37fdf8c62fc46ef9d56c6e6a52c9fd314466fd7b276596fc6d917209877687",
+    "Cargo.lock": "735b34ae2282ecebc1a1ae6b1ee1b3ebec99ea0dcf9a382b5fc2490f956a0f70",
     "Cargo.toml": "8d28ee3f2184bb4bc1e79a5bdbb8943108464cd95c106800c01154c2cc0057e9",
     "config/development.traidag.json": "2e2cb07d47baef802e82f6ff2f662579e81b9d1e55b38271cc3d2bfed828ad6e",
     "config/mainnet.chain-id": "98cff8358bec336ed8b1357b1662c207b596da731f84ed603471f45ec61219fe",
@@ -112,7 +112,7 @@
     "crates/platform/src/exit.rs": "b6539128ce0f571b20bc82b7dfc8c88b767cae1ca7bc6cc2ce14750fd29cf6f6",
     "crates/platform/src/fine_timers.rs": "e14721a541c8a324934ed3cd84d75c19bf926cda703fb398d3976748d8d118c3",
     "crates/platform/src/lib.rs": "b4656ae8584b4e22b271084d30e7248d64818df69cad3043644039fdef6dcac4",
-    "crates/platform/src/linux_memory.rs": "e47c217d2f6a14f2fcc81cd5bc9f315f656b1ec47ad9fa8ab50fa55a3e90352e",
+    "crates/platform/src/linux_memory.rs": "4ff67053e1608273c27bf8b86e8e406edd7e2f52645fac97680af43455d13a4a",
     "crates/platform/src/long_path.rs": "3846f237b1ed8b61e0f23a5d176cd73caf4e41ff4abef20db6eb308f20ef8e7a",
     "crates/platform/src/macos_memory.rs": "17157c5ca251b154593efd6de056735737d563b100b307cf6984e7b9f6cad728",
     "crates/platform/src/open_files.rs": "402e5476f5b8e424f01071b2f18b466199b5a45aba5437a5c048dbba73fb8a1c",
@@ -125,7 +125,7 @@
     "crates/platform/src/tests/crash_log.rs": "89e6fb50a42af801aaa1a89c5f3ad68fa071fc9efe78ef95f8fb311ef65a7f5b",
     "crates/platform/src/tests/durable_directory.rs": "0515064e3276fdbfab048015468074a9c55e92cb911e32dd6d23319760d87988",
     "crates/platform/src/tests/exclusive_file_lock.rs": "23be06d407041fafe5a19fe640265a1f383191cc32233009bbd52283f43a33a4",
-    "crates/platform/src/tests/linux_memory.rs": "0f08414b5ec3e1f02a6b2e72805e37515ef1711911b93d59d75f8237c6673f83",
+    "crates/platform/src/tests/linux_memory.rs": "4ce9766792c38fe9b0e35dc30721265b04726ed0da532b982a0443807a517d98",
     "crates/platform/src/tests/long_path.rs": "e30d58091cb9b02137f9062564d3b301f1c762d7345d4fa037eb2e61bbe71f36",
     "crates/platform/src/tests/private_atomic_replace.rs": "c300ed56d58218a84710774279717ad51e8f6c8b2d3879ea10f6f2bfc08c0b23",
     "crates/platform/src/tests/private_directory.rs": "bd6cdfcfb4868c1c9b51b58803f51d8a59db3de964556708f748bd7baffff552",
@@ -521,7 +521,7 @@
     "crates/traidag/src/snapshot_segment.rs": "0e92b7c8c4826689a39663599dc38a91a572da18f4925fd488926eda10e8ccb4",
     "crates/traidag/src/snapshot_semantic.rs": "a9a5b5861442039900241f9e8d5677da3b086bba3392830f2267e274e9c6e1af",
     "crates/traidag/src/snapshot_state_nodes.rs": "0d8f105bbeb65d5c5a3e3a18fa71da70b7d9f1a1b4a0766271fc79aed21bf09f",
-    "crates/traidag/src/state/committee_load.rs": "eb2658c2091767ff8d1d26ffcacd57624f65a5cdfa37543456ed52aeed5bb43c",
+    "crates/traidag/src/state/committee_load.rs": "0fc85ebbd86981c29d5993bf94e7a412db66c3696be5be3fca28c596843b0097",
     "crates/traidag/src/state/cut_batch/evidence_lifecycle_tests.rs": "789a4397fc9bd88ab4a8310f4e99839fe6a973334e7716f2183a75de05c94336",
     "crates/traidag/src/state/cut_batch/execute.rs": "f58450271b6a0cff825ec192320bf2b6e1cbf1b00d9800fedac022972a3d4608",
     "crates/traidag/src/state/cut_batch/execute/payments.rs": "f90eee3aa9a581b3e2605a92658c9c8d9ec05e00d95ab8ed7aa22748d5b35d65",
@@ -1071,7 +1071,7 @@
     "vendor/wasm-bindgen-shared-0.2.108/src/tys.rs": "5c770fca9243824c822e2ea3412b65381ab9eb3ae199bca802cebc3b376cefd8"
   },
   "format": 2,
-  "git_base_revision": "unknown",
+  "git_base_revision": "6cb2235ec136901687e026d2af9c83d94c61ad94",
   "input_scope": "all files of the local packages cargo tree resolves for tenrai-wasm on wasm32, plus workspace, toolchain, packaging and genesis config inputs; build output folders excluded",
   "local_package_roots": [
     "crates/auth/",
@@ -2260,6 +2260,6 @@
     }
   ],
   "revision_kind": "source_tree_sha256",
-  "source_tree_sha256": "2283c63a395cb36a349f15859ca61511eb20aeceb33cc2340fd61d980faa4645",
+  "source_tree_sha256": "7ec158803eebe0aa274ef73655999350daa635ee8fbbe15f09561af2974327f7",
   "target": "wasm32-unknown-unknown"
 }
