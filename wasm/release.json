@@ -2,7 +2,7 @@
     "format":  1,
     "package":  "tenrai-wasm",
     "version":  "0.1.0",
-    "revision":  "7ec158803eebe0aa274ef73655999350daa635ee8fbbe15f09561af2974327f7",
+    "revision":  "ed6445e524f6bebaeca6e72f30ffafe584d3087e",
     "api_version":  1,
     "protocol_profile":  "tenrai-wire-v1",
     "assets":  {
@@ -12,7 +12,7 @@
                               },
                    "wasm":  {
                                 "file":  "tenrai_wasm_bg.wasm",
-                                "sha256":  "ed38ea833c2e532e8c01d37fabd6c7b8d46a936fc73da49e5638bf3450ccdc86"
+                                "sha256":  "b5f81f3b4344dd01105da69399c7b3dd90fdb8bf205342a8cb705fb8e7760530"
                             }
                }
 }

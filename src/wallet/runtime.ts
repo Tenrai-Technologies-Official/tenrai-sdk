@@ -4,7 +4,7 @@ import { TenraiError } from "../errors.ts";
 export type Bindings = typeof bindings;
 
 // SHA-256 of the protocol binary in wasm/release.json.
-const WASM_SHA256 = "ed38ea833c2e532e8c01d37fabd6c7b8d46a936fc73da49e5638bf3450ccdc86";
+const WASM_SHA256 = "b5f81f3b4344dd01105da69399c7b3dd90fdb8bf205342a8cb705fb8e7760530";
 const NODE_FS = "node:fs/promises";
 
 let loading: Promise<Bindings> | undefined;
