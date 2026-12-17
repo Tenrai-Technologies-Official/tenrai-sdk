@@ -131,3 +131,34 @@ test("closing during mandatory restore defers root free and prevents later scan 
   await closing;
   assert.equal(freed, 1);
 });
+
+test("a split output a conversion keeps for its ENTER is held from the first moment of a session", async () => {
+  const wasm = await protocolBindings();
+  const entropy = wasm.mnemonicEntropy(MNEMONIC);
+  const root = new wasm.WalletRoot(entropy, "");
+  entropy.fill(0);
+  let sealed: Uint8Array;
+  try {
+    const scan = new wasm.PrivateScan(root, "development", undefined, 0, undefined, undefined);
+    try {
+      sealed = scan.sealSends(new TextEncoder().encode(JSON.stringify({ version: 1, history: [], active: {
+        id: "a".repeat(32), direction: "enter", amountAtoms: "1", to: null, created: 1, paused: false, steps: [
+          { kind: "split", state: "final", valueAtoms: "8", feeAtoms: "4", transactionId: "1".repeat(96), outputIndex: 0, address: "dtrai1self", validUntil: 400 },
+          { kind: "enter", state: "ready", amountAtoms: "1", feeAtoms: "7", to: null, coins: [], digest: null, attempts: 0 },
+        ] } })));
+    } finally { scan.free(); }
+  } finally { root.free(); }
+  const provider = managedProvider("de".repeat(48));
+  const store: PrivateNotesStore = {
+    ...provider.store,
+    async read(name) { return name === "conversions" ? sealed.slice() : null; },
+    async write(name, value) { if (name === "conversions") sealed = value.slice(); },
+  };
+  const wallet = await Wallet.fromMnemonic(MNEMONIC, { publicCoinStore:testPersistentPublicCoins, finalityStore: await testFinalityGuard(), network: "development",
+    privateStore: () => ({ store, publicTransfers: provider.publicTransfers! }) });
+  const { fetch } = routedFetch(developmentNode(wallet, { coins: [300_000_000n] }));
+  const client = new TenraiClient({ fetch, retries: 0 });
+  await assert.rejects(wallet.prepare(client, { to: wallet.address(5), amount: parseTrai("1") }), { code: "insufficient" },
+    "the split output waits for its ENTER and no payment may take it");
+  await wallet.close();
+});

@@ -27,6 +27,7 @@ import {
   sign,
 } from "./plan.ts";
 import { openSavedSends } from "./private-send-records.ts";
+import { conversionHeldKeys, readConversions } from "./private-conversions.ts";
 import { statementScan, validateStatementSend } from "./private-send-evidence.ts";
 import { PrivateStoreSession } from "./private-store-session.ts";
 import { PublicTransferJournal, validatePublicTransfer } from "./public-transfer-journal.ts";
@@ -237,6 +238,27 @@ export class Wallet {
   /** Build a transfer review and retain its original signed bytes for `submit` or `exportSigned`. */
   async prepare(client: TenraiClient, request: SendRequest): Promise<PreparedTransfer> {
     return this.#review(await this.#payment(client, request, false));
+  }
+
+  /**
+   * A payment of exactly `amount` to this wallet, prepared and not sent: its output is the coin an exact ENTER
+   * spends, and the change stays public. Send `prepared` with `submit`; see `PrivateNotes.beginConversion`.
+   */
+  async prepareSplit(client: TenraiClient, amount: bigint): Promise<{ prepared: PreparedTransfer; transactionId: string; outputIndex: number; address: string; feeAtoms: bigint; validUntil: number }> {
+    if (typeof amount !== "bigint" || amount <= 0n) throw new TenraiWalletError("a split needs an amount above zero", "invalid");
+    const address = this.address();
+    const prepared = await this.prepare(client, { to: address, amount });
+    const built = this.#prepared.get(prepared) as Built;
+    const wire = Uint8Array.from((built.prepared.wireHex.match(/../g) ?? []).map((pair) => Number.parseInt(pair, 16)));
+    const inspected = JSON.parse(this.#wasm.inspectTransaction(wire, built.manifest)) as { body: { outputs: { address: string; amount: string | number }[] } };
+    const outputIndex = inspected.body.outputs.findIndex((output) => output.address === address && BigInt(output.amount) === amount);
+    if (outputIndex < 0) throw new TenraiWalletError("the prepared split does not pay the exact amount to this wallet", "invalid");
+    return { prepared, transactionId: prepared.transactionId, outputIndex, address, feeAtoms: prepared.fee, validUntil: Number(prepared.validUntil) };
+  }
+
+  /** Whether this wallet keeps `transactionId` as sent and not yet settled; a conversion's split waits for it. */
+  transferOpen(transactionId: string): boolean {
+    return this.#open.has(transactionId);
   }
 
   /** Reserve and send the exact transfer prepared by this wallet. */
@@ -760,6 +782,13 @@ export class Wallet {
           }
         } finally { scan.free(); }
       }
+      // A split output a conversion keeps for its ENTER stays kept from the first moment of a session.
+      const conversionScan = new this.#wasm.PrivateScan(this.#keys.root(), this.network, options.genesisManifest, this.account, undefined, undefined);
+      try {
+        const conversions = await readConversions(this.#privateJournal.store, conversionScan);
+        const held = conversionHeldKeys(conversions?.active ?? null);
+        if (conversions?.active && held.length) this.#privateHolds.set(`conversion-${conversions.active.id}`, held);
+      } finally { conversionScan.free(); }
       this.#privateJournal.assertOpen();
       if (publicTransfers) { this.#open.clear(); this.#installOpen(publicTransfers, true); }
       this.#privateRestoreFailed = false;
@@ -809,7 +838,18 @@ export class Wallet {
             return path ? [{ transactionId, outputIndex, amount, branch: path.branch, index: path.index }] : [];
           });
         }finally{await inventory.close();}
-      }, (digest) => this.#privateHolds.delete(digest), this.#privateJournal);
+      }, (digest) => this.#privateHolds.delete(digest), this.#privateJournal, async (key) => {
+        // One coin by outpoint, verified like the largest ones: an exact ENTER spends exactly the output a split made.
+        const found = await this.#addresses.scan(client);
+        const inventory = await this.#addresses.openCoins(client, found);
+        try {
+          const coin = await inventory.get(key);
+          if (!coin) return null;
+          await this.#publicEvidence.verifyCoins(client, [coin], this.#publicJournal!.chainId);
+          const path = this.#keys.path(coin.address);
+          return path ? { transactionId: coin.transactionId, outputIndex: coin.outputIndex, amount: coin.amount, branch: path.branch, index: path.index } : null;
+        } finally { await inventory.close(); }
+      });
     } catch (error) {
       // Keep the spend fence and all restored holds when pending state cannot be opened.
       throw error;

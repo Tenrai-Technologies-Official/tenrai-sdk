@@ -204,7 +204,7 @@ const proving: PrivateProver = {
   },
 };
 
-async function opened(routes: Parameters<typeof routedFetch>[0], options: { network?: "mainnet" | "development"; coins?: unknown[]; rules?: object; plan?: (amount: string, itself: boolean, amounts: string) => string } = {}) {
+async function opened(routes: Parameters<typeof routedFetch>[0], options: { network?: "mainnet" | "development"; coins?: unknown[]; rules?: object; plan?: (amount: string, itself: boolean, amounts: string) => string; coin?: (key: string) => Promise<unknown> } = {}) {
   const scan = new FakeScan();
   const { fetch, seen } = routedFetch({
     "GET /v1/private/status": () => json(STATUS),
@@ -231,7 +231,8 @@ async function opened(routes: Parameters<typeof routedFetch>[0], options: { netw
   } as unknown as Bindings;
   const memory = store();
   const root = testFinality({}) as { finalityHeight: () => bigint };
-  const notes = await PrivateNotes.open(wasm, root as never, options.network ?? "development", 0, client, { store: memory }, async () => (options.coins ?? []) as never);
+  const notes = await PrivateNotes.open(wasm, root as never, options.network ?? "development", 0, client, { store: memory }, async () => (options.coins ?? []) as never,
+    undefined, undefined, (options.coin ?? (async () => null)) as never);
   return { notes, scan, seen, memory, client, root };
 }
 
@@ -655,4 +656,90 @@ test("an ENTER that only a large coin covers shows its private rest and refuses 
   assert.equal(plan.restAtoms, 67_938_999_750_904n - 1_000_000_000n - 7n, "the review names what becomes private beyond the amount");
   await assert.rejects(notes.enter({ amount: 1_000_000_000n, restAtoms: 0n }, send), /coins changed since the review/);
   assert.equal(scan.given.length, 0, "nothing is prepared when the rest is not the reviewed one");
+});
+
+const SPLIT_TX = "5a".repeat(48);
+const SPLIT_OUTPUT = `${SPLIT_TX}:0`;
+
+function splitConversion() {
+  return {
+    id: "a".repeat(32), direction: "enter" as const, amountAtoms: "500", to: null, created: 1, paused: false,
+    steps: [
+      { kind: "split" as const, state: "signed" as const, valueAtoms: "507", feeAtoms: "4", transactionId: SPLIT_TX, outputIndex: 0, address: "dtrai1self", validUntil: 900 },
+      { kind: "enter" as const, state: "ready" as const, amountAtoms: "500", feeAtoms: "7", to: null, coins: [], digest: null, attempts: 0 },
+    ],
+  };
+}
+
+test("an exact conversion splits off a coin, enters exactly that coin and ends when a final cut ran it", async () => {
+  const found = new Map<string, unknown>();
+  let known: unknown = null;
+  const coins = [{ transactionId: "cd".repeat(48), outputIndex: 1, amount: 67_938_999_750_904n, branch: "receive", index: 4 }];
+  const { notes, scan } = await opened({
+    [`GET /v1/private/statements/${DIGEST}`]: () => (known ? json(known) : apiError(404, "not_found", "unknown")),
+  }, { coins, plan: largestFirst, coin: async (key) => found.get(key) ?? null });
+  assert.deepEqual(await notes.planExactEnter({ amount: 500n }), { split: 507n });
+  const pending = new Set<string>();
+  let sent = 0;
+  await notes.beginConversion(splitConversion(), async () => { sent += 1; pending.add(SPLIT_TX); }, (id) => pending.has(id));
+  assert.equal(sent, 1);
+  assert.equal(notes.conversion?.steps[0]?.state, "sent");
+  assert.equal(notes.holdsCoin(SPLIT_OUTPUT), true, "the split output is kept from every other spend");
+  const side = { tip: () => 100, transactionPending: (id: string) => pending.has(id) };
+  assert.equal((await notes.advanceConversion(side, send)).waiting, "final_cut");
+  assert.equal(scan.given.length, 0, "no ENTER before the split is final");
+
+  found.set(SPLIT_OUTPUT, { transactionId: SPLIT_TX, outputIndex: 0, amount: 507n, branch: "receive", index: 0 });
+  pending.delete(SPLIT_TX);
+  assert.equal((await notes.advanceConversion(side, send)).waiting, "final_cut");
+  const request = JSON.parse(scan.given.at(-1)?.[1] ?? "");
+  assert.equal(request.amount, "500");
+  assert.deepEqual(request.coins.map((coin: { transaction_id: string; output_index: string }) => [coin.transaction_id, coin.output_index]), [[SPLIT_TX, "0"]]);
+  assert.equal(notes.onTheWay().length, 1);
+  assert.equal(notes.conversion?.steps[1]?.state, "sent");
+  assert.equal(notes.holdsCoin(SPLIT_OUTPUT), true, "the ENTER statement holds the coin from here");
+
+  known = { height: 77 };
+  scan.height = 100;
+  await notes.check(100);
+  const result = await notes.advanceConversion(side, send);
+  assert.equal(result.done?.outcome, "done");
+  assert.equal(notes.conversion, null);
+});
+
+test("an exact ENTER spends exactly the named coins and nothing that does not hold the amount and the fee", async () => {
+  const exact = { transactionId: "ab".repeat(48), outputIndex: 3, amount: 507n, branch: "change", index: 1 };
+  const short = { ...exact, outputIndex: 4, amount: 506n };
+  const lookup = new Map<string, unknown>([[`${"ab".repeat(48)}:3`, exact], [`${"ab".repeat(48)}:4`, short]]);
+  const { notes, scan } = await opened({}, { coins: [], coin: async (key) => lookup.get(key) ?? null });
+  await assert.rejects(notes.enter({ amount: 500n, coins: [`${"ab".repeat(48)}:4`] }, send), /exactly the amount and the fee/);
+  await assert.rejects(notes.enter({ amount: 500n, coins: [`${"ab".repeat(48)}:9`] }, send), /no longer available/);
+  assert.equal(scan.given.length, 0);
+  await notes.enter({ amount: 500n, coins: [`${"ab".repeat(48)}:3`] }, send);
+  const request = JSON.parse(scan.given[0]?.[1] ?? "");
+  assert.deepEqual(request.coins.map((coin: { output_index: string }) => coin.output_index), ["3"]);
+  await assert.rejects(notes.enter({ amount: 500n, coins: [`${"ab".repeat(48)}:3`] }, send), /spends this coin already/);
+});
+
+test("a split that never reached the wallet stops the conversion; one the wallet kept despite a lost answer goes on", async () => {
+  const first = await opened({});
+  await assert.rejects(first.notes.beginConversion(splitConversion(), async () => { throw new Error("the line dropped"); }, () => false), /line dropped/);
+  assert.equal(first.notes.conversion, null);
+  assert.equal(first.notes.conversionHistory[0]?.reason, "split_not_sent");
+  assert.equal(first.notes.holdsCoin(SPLIT_OUTPUT), false);
+
+  const second = await opened({});
+  await second.notes.beginConversion(splitConversion(), async () => { throw new Error("no answer"); }, () => true);
+  assert.equal(second.notes.conversion?.steps[0]?.state, "sent");
+});
+
+test("a conversion survives closing the private notes and keeps its split output held", async () => {
+  const { notes, memory, client } = await opened({});
+  await notes.beginConversion(splitConversion(), async () => {}, () => true);
+  await notes.close();
+  assert.equal(notes.holdsCoin(SPLIT_OUTPUT), true, "closing cannot release a split output a conversion keeps");
+  const wasm = { PrivateScan: function () { return new FakeScan(); }, privateRules: () => JSON.stringify(RULES) } as unknown as Bindings;
+  const again = await PrivateNotes.open(wasm, testFinality({}) as never, "development", 0, client, { store: memory }, async () => [] as never);
+  assert.equal(again.conversion?.steps[0]?.state, "sent");
+  assert.equal(again.holdsCoin(SPLIT_OUTPUT), true);
 });

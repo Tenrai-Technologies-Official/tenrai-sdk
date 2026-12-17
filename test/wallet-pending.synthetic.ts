@@ -389,3 +389,23 @@ test("HTTP retry refusal and later 404 retain original public bytes/holds across
   await assert.rejects(restored.prepare(client, request), { code: "insufficient" });
   await restored.close();
 });
+
+test("a split pays exactly the amount to this wallet, keeps the change public and is open until it settles", async () => {
+  const wallet = await managedWallet(MNEMONIC, { publicCoinStore:testPersistentPublicCoins, network: "testnet" });
+  const routes = node(wallet, { coins: [300_000_000n] });
+  await accept(routes);
+  const client = new TenraiClient({ fetch: routedFetch(routes).fetch, retries: 0 });
+  const amount = parseTrai("1.0003");
+  const split = await wallet.prepareSplit(client, amount);
+  assert.equal(split.address, wallet.address());
+  assert.equal(split.transactionId, split.prepared.transactionId);
+  assert.equal(split.prepared.amount, amount);
+  assert.ok(split.prepared.change > 0n, "the rest comes back public");
+  assert.equal(split.prepared.amount + split.prepared.change + split.feeAtoms, 300_000_000n, "only the fee leaves the wallet");
+  assert.equal(wallet.transferOpen(split.transactionId), false, "nothing is sent before the review");
+  const sent = await wallet.submit(client, split.prepared);
+  assert.equal(sent.transactionId, split.transactionId);
+  assert.equal(wallet.transferOpen(split.transactionId), true);
+  await assert.rejects(wallet.prepareSplit(client, 0n), { code: "invalid" });
+  wallet.close();
+});

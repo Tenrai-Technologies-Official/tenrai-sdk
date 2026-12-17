@@ -12,6 +12,7 @@ import type { Network } from "../types/common.ts";
 import { privateTransfersUsable } from "../private.ts";
 import { type PrivateKind, type PrivateRecord, type PrivateSend, type PrivateSendOutcome, PrivateSends } from "./private-sends.ts";
 import { privateSendEvidence, statementScan } from "./private-send-evidence.ts";
+import { PrivateConversions, conversionEndable, planExactEnter, planExactExit, type ConversionRecord, type ConversionWait, type ConversionWorld, type PrivateConversion } from "./private-conversions.ts";
 import type { PrivateProver, ProveOptions } from "./prover.ts";
 import type { Bindings } from "./runtime.ts";
 import { PrivateStoreSession } from "./private-store-session.ts";
@@ -38,9 +39,9 @@ export interface PrivateNotesStore {
   /** Fail if the account lease is already held. The lease has no time-based expiry. */
   acquireSendsLease?(): Promise<{ release(): void | Promise<void> }>;
   /** Load a sealed record. Return null for absent sends and throw for unreadable sends. */
-  read(name: "state" | "mark" | "sends"): Promise<Uint8Array | null | undefined>;
+  read(name: "state" | "mark" | "sends" | "conversions"): Promise<Uint8Array | null | undefined>;
   /** Resolve only when the sealed record has durably committed. */
-  write(name: "state" | "mark" | "sends", bytes: Uint8Array): Promise<void>;
+  write(name: "state" | "mark" | "sends" | "conversions", bytes: Uint8Array): Promise<void>;
 }
 
 export interface PrivateNotesOptions {
@@ -135,6 +136,9 @@ export class PrivateNotes {
   readonly #network: Network;
   readonly #account: number;
   readonly #coins: () => Promise<PrivateCoin[]>;
+  /** One verified public coin by `transactionId:outputIndex`, held or not; null when this wallet does not hold it. */
+  readonly #coin: (key: string) => Promise<PrivateCoin | null>;
+  readonly #conversions: PrivateConversions;
   readonly #sends: PrivateSends;
   readonly #resolved: (digest: string) => void;
   readonly #journal: PrivateStoreSession;
@@ -162,7 +166,7 @@ export class PrivateNotes {
     scan: Scan,
     client: TenraiClient,
     store: PrivateNotesStore,
-    context: { wasm: Bindings; root: InstanceType<Bindings["WalletRoot"]>; network: Network; account: number; coins: () => Promise<PrivateCoin[]>; sends: PrivateSends; resolved: (digest: string) => void; journal: PrivateStoreSession; ownsJournal: boolean; localPages: PrivateLocalScanStore | undefined; ownsLocalPages: boolean; inventoryPages:PrivateInventoryStore|undefined; ownsInventoryPages:boolean; sealed:Uint8Array|undefined; genesis: string | undefined },
+    context: { wasm: Bindings; root: InstanceType<Bindings["WalletRoot"]>; network: Network; account: number; coins: () => Promise<PrivateCoin[]>; coin?: (key: string) => Promise<PrivateCoin | null>; conversions?: PrivateConversions; sends: PrivateSends; resolved: (digest: string) => void; journal: PrivateStoreSession; ownsJournal: boolean; localPages: PrivateLocalScanStore | undefined; ownsLocalPages: boolean; inventoryPages:PrivateInventoryStore|undefined; ownsInventoryPages:boolean; sealed:Uint8Array|undefined; genesis: string | undefined },
   ) {
     this.#scan = scan;
     this.#client = client;
@@ -172,6 +176,8 @@ export class PrivateNotes {
     this.#network = context.network;
     this.#account = context.account;
     this.#coins = context.coins;
+    this.#coin = context.coin ?? (async () => null);
+    this.#conversions = context.conversions ?? PrivateConversions.none();
     this.#sends = context.sends;
     this.#resolved = context.resolved;
     this.#journal = context.journal;
@@ -202,6 +208,7 @@ export class PrivateNotes {
     coins: () => Promise<PrivateCoin[]> = async () => [],
     resolved: (digest: string) => void = () => {},
     existingJournal?: PrivateStoreSession,
+    coin: (key: string) => Promise<PrivateCoin | null> = async () => null,
   ): Promise<PrivateNotes> {
     attachFinalityGuard(root,options.finalityStore);
     const journal = existingJournal ?? await PrivateStoreSession.acquire(options.store);
@@ -213,6 +220,8 @@ export class PrivateNotes {
       scan = new wasm.PrivateScan(root, network, options.genesisManifest, account, sealed, mark) as Scan;
       const sends = await PrivateSends.open(client, journal.store, scan, journal);
       journal.assertOpen();
+      const conversions = await PrivateConversions.open(journal.store, scan);
+      journal.assertOpen();
       const namespace=journal.store.id.length+":"+journal.store.id+":"+network+":"+account+":"+scan.privateAddress();
       const browser=typeof globalThis.indexedDB!=="undefined";
       const ownsInventoryPages=options.store.inventoryPages===undefined&&browser;
@@ -220,7 +229,7 @@ export class PrivateNotes {
       const ownsLocalPages = options.store.localPages === undefined && browser;
       const localPages = options.store.localPages ?? (ownsLocalPages
         ? browserPrivateLocalScanStore(namespace) : undefined);
-      return new PrivateNotes(scan, client, journal.store, { wasm, root, network, account, coins, sends, resolved, journal,
+      return new PrivateNotes(scan, client, journal.store, { wasm, root, network, account, coins, coin, conversions, sends, resolved, journal,
         ownsJournal: existingJournal === undefined, localPages, ownsLocalPages, inventoryPages, ownsInventoryPages, sealed, genesis: options.genesisManifest });
     } catch (error) {
       scan?.free();
@@ -513,12 +522,14 @@ export class PrivateNotes {
     }
   }
 
+  /** Notes no new statement may spend: those on their way or in a proof, and a conversion's split note. */
   #reservedNotes(): number[] {
-    return [...this.#sends.reservedNotes(), ...[...this.#proving.values()].flatMap((held) => held.notes)];
+    return [...this.#sends.reservedNotes(), ...[...this.#proving.values()].flatMap((held) => held.notes), ...this.#conversions.heldNotes()];
   }
 
+  /** Public outputs no other spend may take: those on their way or in a proof, and a conversion's split output. */
   #reservedInputs(): Set<string> {
-    return new Set([...this.#sends.reservedInputs(), ...[...this.#proving.values()].flatMap((held) => held.inputs)]);
+    return new Set([...this.#sends.reservedInputs(), ...[...this.#proving.values()].flatMap((held) => held.inputs), ...this.#conversions.heldKeys()]);
   }
 
   /** Reserve inputs during proof creation, then transfer the hold to the retained statement. */
@@ -530,8 +541,9 @@ export class PrivateNotes {
     return prepared;
   }
 
-  /** Prove, verify, journal and submit the statement. */
-  async #proveAndSend(prepared: Prepared, to: string | null, options: PrivateProofOptions): Promise<PrivateSend> {
+  /** Prove, verify, journal and submit the statement; `onProven` writes the digest down before it goes out. */
+  async #proveAndSend(prepared: Prepared, to: string | null, options: PrivateProofOptions,
+    onProven?: (summary: StatementSummary) => Promise<void>): Promise<PrivateSend> {
     const summary = JSON.parse(prepared.summary()) as StatementSummary;
     try {
       const prove: ProveOptions = {};
@@ -542,6 +554,7 @@ export class PrivateNotes {
       if (this.#closed) throw new TenraiWalletError("the private scan closed before its proof could be submitted", "rejected");
       this.#journal.assertOpen();
       const frame = prepared.frame(proof);
+      if (onProven) await onProven(summary);
       return await this.#sends.send({
         digest: summary.digest,
         kind: summary.kind,
@@ -580,32 +593,55 @@ export class PrivateNotes {
   /**
    * Move public coins into notes. An ENTER has no public change: what its coins hold beyond the amount and the fee
    * becomes a note of this account. The smallest coin that covers the amount keeps larger coins public; pass the
-   * `restAtoms` that `planEnter` showed, and the ENTER refuses coins that would make more private than that.
+   * `restAtoms` that `planEnter` showed, and the ENTER refuses coins that would make more private than that. With
+   * `coins`, named `transactionId:outputIndex`, it spends exactly those, which must hold the amount and the fee.
    */
-  async enter(request: { amount: bigint; to?: string; restAtoms?: bigint }, options: PrivateProofOptions): Promise<PrivateSend> {
+  async enter(request: { amount: bigint; to?: string; restAtoms?: bigint; coins?: string[] }, options: PrivateProofOptions): Promise<PrivateSend> {
     this.#sends.requireOutcomeStore();
     const toItself = request.to === undefined || request.to === this.address;
-    const prepared = await this.#inTurn(async () => {
+    const prepared = await this.#prepareEnter(request, options);
+    return this.#proveAndSend(prepared, toItself ? null : (request.to as string), options);
+  }
+
+  #prepareEnter(request: { amount: bigint; to?: string; restAtoms?: bigint; coins?: string[] }, options: PrivateProofOptions): Promise<Prepared> {
+    const toItself = request.to === undefined || request.to === this.address;
+    return this.#inTurn(async () => {
       // Refresh notes after the public input proofs advance finality.
-      const held = this.#reservedInputs();
-      const coins = (await this.#coins()).filter((coin) => !held.has(`${coin.transactionId}:${coin.outputIndex}`));
-      const plan = enterCoins(this.#wasm, coins, request.amount, toItself);
-      if (request.restAtoms !== undefined && plan.rest !== request.restAtoms) {
-        throw new TenraiWalletError("the coins changed since the review: plan the ENTER again", "rejected");
+      let inputs: PrivateCoin[];
+      if (request.coins !== undefined) {
+        // Exact coins, such as the output a split made for this ENTER: only another statement may not hold them.
+        const taken = new Set([...this.#sends.reservedInputs(), ...[...this.#proving.values()].flatMap((held) => held.inputs)]);
+        inputs = [];
+        for (const key of request.coins) {
+          if (taken.has(key)) throw new TenraiWalletError("a statement on its way spends this coin already", "rejected");
+          const coin = await this.#coin(key);
+          if (!coin) throw new TenraiWalletError("a coin this ENTER spends is no longer available", "rejected");
+          inputs.push(coin);
+        }
+        const fee = BigInt((JSON.parse(this.#wasm.privateRules()) as Rules).fee_atoms);
+        if (inputs.reduce((sum, coin) => sum + coin.amount, 0n) !== request.amount + fee) {
+          throw new TenraiWalletError("these coins do not hold exactly the amount and the fee", "invalid");
+        }
+      } else {
+        const held = this.#reservedInputs();
+        const coins = (await this.#coins()).filter((coin) => !held.has(`${coin.transactionId}:${coin.outputIndex}`));
+        const plan = enterCoins(this.#wasm, coins, request.amount, toItself);
+        if (request.restAtoms !== undefined && plan.rest !== request.restAtoms) {
+          throw new TenraiWalletError("the coins changed since the review: plan the ENTER again", "rejected");
+        }
+        inputs = plan.inputs;
       }
       const manifest = JSON.stringify(await this.#client.transactions.manifest());
       const enter = JSON.stringify({
         amount: request.amount.toString(),
-        coins: plan.inputs.map((coin) => {
-          return {
-            transaction_id: coin.transactionId,
-            output_index: String(coin.outputIndex),
-            amount: coin.amount.toString(),
-            account: String(this.#account),
-            branch: coin.branch,
-            index: String(coin.index),
-          };
-        }),
+        coins: inputs.map((coin) => ({
+          transaction_id: coin.transactionId,
+          output_index: String(coin.outputIndex),
+          amount: coin.amount.toString(),
+          account: String(this.#account),
+          branch: coin.branch,
+          index: String(coin.index),
+        })),
         ...(toItself ? {} : { to: request.to }),
       });
       return this.#atNewestHead(async () => {
@@ -613,13 +649,17 @@ export class PrivateNotes {
         return this.#held(this.#scan.prepareEnter(this.#root, manifest, enter));
       });
     });
-    return this.#proveAndSend(prepared, toItself ? null : (request.to as string), options);
   }
 
   /** Send from two owned notes and return private change to this account. */
   async transfer(request: { to: string; amount: bigint }, options: PrivateProofOptions): Promise<PrivateSend> {
     this.#sends.requireOutcomeStore();
-    const prepared = await this.#inTurn(() => this.#atNewestHead(async () => {
+    const prepared = await this.#prepareTransfer(request, options);
+    return this.#proveAndSend(prepared, request.to, options);
+  }
+
+  #prepareTransfer(request: { to: string; amount: bigint }, options: PrivateProofOptions): Promise<Prepared> {
+    return this.#inTurn(() => this.#atNewestHead(async () => {
       await this.#ready(request.to, options);
       const reserved = this.#reservedNotes();
       this.#scan.beginSelection(request.amount.toString(),JSON.stringify(reserved));
@@ -637,15 +677,22 @@ export class PrivateNotes {
       await inventoryQuery(this.#scan,this.#inventoryPages,()=>this.#journal.assertOpen(),options);
       return this.#held(this.#scan.prepareTransfer(JSON.stringify({ to: request.to, amount: request.amount.toString(), reserved })));
     }));
-    return this.#proveAndSend(prepared, request.to, options);
   }
 
   /** Exit one or two notes to a public address after fees. */
   async exit(request: { to: string; notes: number[] }, options: PrivateProofOptions): Promise<PrivateSend> {
     this.#sends.requireOutcomeStore();
-    const prepared = await this.#inTurn(() => this.#atNewestHead(async () => {
+    const prepared = await this.#prepareExit(request, options, false);
+    return this.#proveAndSend(prepared, request.to, options);
+  }
+
+  /** `ownSplit`: the conversion that keeps these notes for this EXIT spends them; other spends may not. */
+  #prepareExit(request: { to: string; notes: number[] }, options: PrivateProofOptions, ownSplit: boolean): Promise<Prepared> {
+    return this.#inTurn(() => this.#atNewestHead(async () => {
       await this.#ready(undefined, options);
-      const reserved = this.#reservedNotes();
+      const reserved = ownSplit
+        ? [...this.#sends.reservedNotes(), ...[...this.#proving.values()].flatMap((held) => held.notes)]
+        : this.#reservedNotes();
       if (request.notes.some((note) => reserved.includes(note))) {
         throw new TenraiWalletError("a statement on its way spends this note already", "rejected");
       }
@@ -653,7 +700,165 @@ export class PrivateNotes {
       await inventoryQuery(this.#scan,this.#inventoryPages,()=>this.#journal.assertOpen(),options);
       return this.#held(this.#scan.prepareExit(JSON.stringify({ to: request.to, notes: request.notes })));
     }));
-    return this.#proveAndSend(prepared, request.to, options);
+  }
+
+  /** The running exact conversion, if one runs. */
+  get conversion(): PrivateConversion | null { return this.#conversions.active; }
+  /** Finished and stopped conversions, newest first. */
+  get conversionHistory(): ConversionRecord[] { return this.#conversions.history; }
+  /** Why the last attempt of a conversion step failed, while it waits to try again. */
+  get conversionError(): string | null { return this.#conversions.lastError; }
+
+  /**
+   * What an exact ENTER of `amount` needs: coins that hold the amount and the fee exactly, or a split of `split`
+   * atoms to this wallet first; see `Wallet.prepareSplit`.
+   */
+  planExactEnter(request: { amount: bigint; to?: string }): Promise<{ coins: string[] } | { split: bigint }> {
+    const toItself = request.to === undefined || request.to === this.address;
+    return this.#inTurn(async () => {
+      const held = this.#reservedInputs();
+      const coins = (await this.#coins()).filter((coin) => !held.has(`${coin.transactionId}:${coin.outputIndex}`));
+      const fee = BigInt((JSON.parse(this.#wasm.privateRules()) as Rules).fee_atoms);
+      const plan = planExactEnter({
+        coins, amountAtoms: request.amount, feeAtoms: fee,
+        planner: (list) => JSON.parse(this.#wasm.planPrivateEnter(request.amount.toString(), toItself, JSON.stringify(list.map((coin) => coin.amount.toString())))),
+      });
+      if ("problem" in plan) throw new TenraiWalletError("the spendable coins do not cover the amount and the fee", "insufficient");
+      if ("split" in plan) return { split: plan.split };
+      return { coins: plan.coins.map((coin) => `${coin.transactionId}:${coin.outputIndex}`) };
+    });
+  }
+
+  /**
+   * What an exact EXIT of `amount` needs: notes that hold it and the fee exactly; or a private payment to this
+   * account of `transfer` atoms that splits them off; or with one free note first an ENTER of `topup` atoms.
+   */
+  planExactExit(request: { amount: bigint }): Promise<{ notes: number[] } | { transfer: bigint; topup?: bigint }> {
+    return this.#inTurn(async () => {
+      const rules = JSON.parse(this.#wasm.privateRules()) as Rules;
+      const fee = BigInt(rules.fee_atoms);
+      const reserved = new Set(this.#reservedNotes());
+      const notes = (await this.#allNotes()).filter((note) => !reserved.has(note.note));
+      const plan = planExactExit({ notes, amountAtoms: request.amount, exitFeeAtoms: fee, transferFeeAtoms: fee, minimumAtoms: BigInt(rules.minimum_note_atoms) });
+      if ("problem" in plan) {
+        throw new TenraiWalletError(`the free notes do not hold that much with all fees; at most ${plan.mostAtoms} atoms go out without a split`, "insufficient");
+      }
+      return plan;
+    });
+  }
+
+  /**
+   * Starts an exact conversion. With a split, `sendSplit` submits it after the conversion is written down, and
+   * `splitPending` tells whether the wallet kept it although the answer was lost.
+   */
+  beginConversion(conversion: PrivateConversion, sendSplit?: () => Promise<unknown>, splitPending: (transactionId: string) => boolean = () => false): Promise<void> {
+    return this.#conversions.exclusive(async () => {
+      await this.#conversions.begin(conversion);
+      const split = conversion.steps[0];
+      if (split?.kind !== "split") return;
+      if (!sendSplit) throw new TenraiWalletError("a conversion with a split needs the split to send", "invalid");
+      try {
+        await sendSplit();
+      } catch (error) {
+        if (!splitPending(split.transactionId)) {
+          await this.#conversions.finish("stopped", "split_not_sent", error instanceof Error ? error.message : String(error));
+          throw error;
+        }
+      }
+      await this.#conversions.editStep(0, (step) => { step.state = "sent"; });
+    });
+  }
+
+  /** Moves the running conversion on: call it after each final cut and when the wallet comes back. */
+  advanceConversion(
+    publicSide: { tip(): number; transactionPending(id: string): boolean; transactionKnown?(id: string): boolean; settled?(row: ConversionRecord): void },
+    options: PrivateProofOptions,
+  ): Promise<{ waiting: ConversionWait; done?: ConversionRecord; stopped?: ConversionRecord }> {
+    return this.#conversions.advance(this.#conversionWorld(publicSide, options));
+  }
+
+  /** Lets a paused conversion go on. */
+  resumeConversion(): Promise<void> { return this.#conversions.exclusive(() => this.#conversions.setPaused(false)); }
+
+  /** Ends a conversion between its steps; what its finished steps made stays where it is. */
+  endConversion(): Promise<ConversionRecord | null> {
+    return this.#conversions.exclusive(async () => {
+      if (!conversionEndable(this.#conversions.active) || this.#proving.size) {
+        throw new TenraiWalletError("a step of the conversion is on its way; end it once that step is final", "rejected");
+      }
+      return this.#conversions.finish("stopped", "ended");
+    });
+  }
+
+  async #allNotes(): Promise<PrivateNote[]> {
+    const notes: PrivateNote[] = [];
+    let after: number | undefined;
+    for (let pages = 0; pages < 64; pages += 1) {
+      const page = await inventoryNotePage(this.#scan, this.#inventoryPages, after === undefined ? undefined : String(after), 128,
+        () => this.#journal.assertOpen(), { signal: this.#journal.signal });
+      notes.push(...page.notes);
+      if (page.nextNote === null) break;
+      after = page.nextNote;
+    }
+    return notes;
+  }
+
+  #conversionWorld(
+    publicSide: { tip(): number; transactionPending(id: string): boolean; transactionKnown?(id: string): boolean; settled?(row: ConversionRecord): void },
+    options: PrivateProofOptions,
+  ): ConversionWorld {
+    const fee = () => BigInt((JSON.parse(this.#wasm.privateRules()) as Rules).fee_atoms);
+    return {
+      tip: () => publicSide.tip(),
+      coin: (key) => this.#coin(key),
+      transactionPending: (id) => publicSide.transactionPending(id),
+      transactionKnown: (id) => publicSide.transactionKnown?.(id) ?? false,
+      // The journal keeps a statement until a final cut runs it; after that the node says where it is.
+      statementState: (digest) => (this.#sends.list().some((send) => send.digest === digest) ? "pending" : "missing"),
+      statementStatus: async (digest) => {
+        try {
+          const known = await this.#client.privateTransfers.statement(digest, { signal: this.#journal.signal, maxResponseBytes: 64 * 1024 });
+          return known.height === null ? "pooled" : "final";
+        } catch (error) {
+          if (error instanceof TenraiApiError && error.status === 404) return "unknown";
+          throw error;
+        }
+      },
+      notes: () => this.#inTurn(async () => {
+        const reserved = new Set(this.#sends.reservedNotes());
+        return (await this.#allNotes()).filter((note) => !reserved.has(note.note));
+      }),
+      refreshNotes: () => { void this.refresh().catch(() => {}); },
+      ready: () => !this.#closed,
+      proving: () => this.#proving.size > 0,
+      feeAtoms: fee,
+      ownPrivateAddress: () => this.address,
+      prove: async (kind, params, onProven) => {
+        let prepared: Prepared;
+        try {
+          prepared = kind === "enter"
+            ? await this.#prepareEnter({ amount: params.amountAtoms, coins: params.coins, ...(params.to ? { to: params.to } : {}) }, options)
+            : kind === "transfer"
+              ? await this.#prepareTransfer({ to: params.to as string, amount: params.amountAtoms }, options)
+              : await this.#prepareExit({ to: params.to as string, notes: params.notes }, options, true);
+        } catch (error) {
+          // Not ready yet, for example a lost line or a busy scan: the conversion tries again later.
+          if (error && typeof error === "object") (error as { conversionPreparing?: boolean }).conversionPreparing = true;
+          throw error;
+        }
+        const summary = JSON.parse(prepared.summary()) as StatementSummary;
+        const spends = summary.inputs.map((input) => `${input.transaction_id}:${input.output_index}`);
+        if (summary.amount_atoms !== params.amountAtoms.toString()
+          || (kind === "enter" && (spends.length !== params.coins.length || spends.some((key) => !params.coins.includes(key))))) {
+          this.#proving.delete(summary.digest);
+          prepared.free();
+          throw new TenraiWalletError("the prepared step does not match the reviewed amount", "invalid");
+        }
+        await this.#proveAndSend(prepared, kind === "transfer" ? (params.to as string) : params.to, options, onProven);
+        return true;
+      },
+      settled: (row) => publicSide.settled?.(row),
+    };
   }
 
   /** Retained statements and their input holds. */
@@ -728,7 +933,8 @@ export class PrivateNotes {
   /** Frees scan keys; executable pending ENTER frames retain their public outpoint holds. */
   close(): Promise<void> {
     if (this.#closing) return this.#closing;
-    try { this.#retainedInputs = new Set(this.#sends.reservedInputs()); } catch { this.#retainedInputs = undefined; }
+    try { this.#retainedInputs = new Set([...this.#sends.reservedInputs(), ...this.#conversions.heldKeys()]); } catch { this.#retainedInputs = undefined; }
+    this.#conversions.close();
     let resolve!: () => void;
     let reject!: (error: unknown) => void;
     this.#closing = new Promise<void>((yes, no) => { resolve = yes; reject = no; });

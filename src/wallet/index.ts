@@ -16,6 +16,25 @@ export {
 export type { PublicTransfersStore } from "./public-transfer-journal.ts";
 export type { PrivateKind, PrivateRecord, PrivateSend, PrivateSendOutcome } from "./private-sends.ts";
 export {
+  CONVERSION_RETRY_MILLIS,
+  MAX_CONVERSION_ATTEMPTS,
+  conversionEndable,
+  conversionId,
+  currentConversionStep,
+  stepFinished,
+} from "./private-conversions.ts";
+export type {
+  ConversionRecord,
+  ConversionStep,
+  ConversionStopReason,
+  ConversionWait,
+  EnterStep,
+  ExitStep,
+  PrivateConversion,
+  SplitStep,
+  TransferStep,
+} from "./private-conversions.ts";
+export {
   ProofFailure,
   browserProver,
   localProver,
