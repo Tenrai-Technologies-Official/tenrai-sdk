@@ -563,31 +563,40 @@ export class PrivateNotes {
     }
   }
 
-  /** Move public coins into notes, with any change returning to this account. */
-  async enter(request: { amount: bigint; to?: string }, options: PrivateProofOptions): Promise<PrivateSend> {
+  /**
+   * What an ENTER of `amount` would spend and what of it becomes private beyond the amount: an ENTER has no
+   * public change, so the rest of its coins becomes a note of this account. Show the rest before `enter`.
+   */
+  planEnter(request: { amount: bigint; to?: string }): Promise<{ spentAtoms: bigint; restAtoms: bigint; feeAtoms: bigint }> {
+    const toItself = request.to === undefined || request.to === this.address;
+    return this.#inTurn(async () => {
+      const held = this.#reservedInputs();
+      const coins = (await this.#coins()).filter((coin) => !held.has(`${coin.transactionId}:${coin.outputIndex}`));
+      const plan = enterCoins(this.#wasm, coins, request.amount, toItself);
+      return { spentAtoms: plan.inputs.reduce((sum, coin) => sum + coin.amount, 0n), restAtoms: plan.rest, feeAtoms: plan.fee };
+    });
+  }
+
+  /**
+   * Move public coins into notes. An ENTER has no public change: what its coins hold beyond the amount and the fee
+   * becomes a note of this account. The smallest coin that covers the amount keeps larger coins public; pass the
+   * `restAtoms` that `planEnter` showed, and the ENTER refuses coins that would make more private than that.
+   */
+  async enter(request: { amount: bigint; to?: string; restAtoms?: bigint }, options: PrivateProofOptions): Promise<PrivateSend> {
     this.#sends.requireOutcomeStore();
     const toItself = request.to === undefined || request.to === this.address;
     const prepared = await this.#inTurn(async () => {
       // Refresh notes after the public input proofs advance finality.
       const held = this.#reservedInputs();
       const coins = (await this.#coins()).filter((coin) => !held.has(`${coin.transactionId}:${coin.outputIndex}`));
-      const plan = JSON.parse(
-        this.#wasm.planPrivateEnter(request.amount.toString(), toItself, JSON.stringify(coins.map((coin) => coin.amount.toString()))),
-      ) as { inputs?: number[]; problem?: string };
-      if (plan.problem !== undefined || plan.inputs === undefined) {
-        throw new TenraiWalletError(
-          plan.problem === "not_enough"
-            ? "the spendable coins do not cover the amount and the fee"
-            : "seven coins do not cover this with a valid note left over; compound them first",
-          plan.problem === "not_enough" ? "insufficient" : "compound-needed",
-        );
+      const plan = enterCoins(this.#wasm, coins, request.amount, toItself);
+      if (request.restAtoms !== undefined && plan.rest !== request.restAtoms) {
+        throw new TenraiWalletError("the coins changed since the review: plan the ENTER again", "rejected");
       }
-      const inputs = plan.inputs;
       const manifest = JSON.stringify(await this.#client.transactions.manifest());
       const enter = JSON.stringify({
         amount: request.amount.toString(),
-        coins: inputs.map((index) => {
-          const coin = coins[index] as PrivateCoin;
+        coins: plan.inputs.map((coin) => {
           return {
             transaction_id: coin.transactionId,
             output_index: String(coin.outputIndex),
@@ -739,6 +748,32 @@ export class PrivateNotes {
     void Promise.all([freed, this.#ownsJournal ? this.#journal.closed : this.#journal.drained()]).then(() => resolve(), reject);
     return this.#closing;
   }
+}
+
+/**
+ * The coins an ENTER of `amount` spends and what is left of them: the smallest coin that covers the amount and the fee
+ * alone, so that larger coins stay public; without one, the largest coins first, by the rule every wallet follows.
+ */
+function enterCoins(wasm: Bindings, coins: PrivateCoin[], amount: bigint, toItself: boolean): { inputs: PrivateCoin[]; rest: bigint; fee: bigint } {
+  const fee = BigInt((JSON.parse(wasm.privateRules()) as Rules).fee_atoms);
+  const plan = (list: PrivateCoin[]) => JSON.parse(
+    wasm.planPrivateEnter(amount.toString(), toItself, JSON.stringify(list.map((coin) => coin.amount.toString()))),
+  ) as { inputs?: number[]; rest_atoms?: string; problem?: string };
+  const covering = coins.filter((coin) => coin.amount >= amount + fee).sort((a, b) => (a.amount < b.amount ? -1 : a.amount > b.amount ? 1 : 0));
+  for (const coin of covering) {
+    const single = plan([coin]);
+    if (single.problem === undefined && single.inputs !== undefined) return { inputs: [coin], rest: BigInt(single.rest_atoms ?? "0"), fee };
+  }
+  const all = plan(coins);
+  if (all.problem !== undefined || all.inputs === undefined) {
+    throw new TenraiWalletError(
+      all.problem === "not_enough"
+        ? "the spendable coins do not cover the amount and the fee"
+        : "seven coins do not cover this with a valid note left over; compound them first",
+      all.problem === "not_enough" ? "insufficient" : "compound-needed",
+    );
+  }
+  return { inputs: all.inputs.map((index) => coins[index] as PrivateCoin), rest: BigInt(all.rest_atoms ?? "0"), fee };
 }
 
 function toHex(bytes: Uint8Array): string {

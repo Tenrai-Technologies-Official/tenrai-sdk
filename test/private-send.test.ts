@@ -204,7 +204,7 @@ const proving: PrivateProver = {
   },
 };
 
-async function opened(routes: Parameters<typeof routedFetch>[0], options: { network?: "mainnet" | "development"; coins?: unknown[]; rules?: object } = {}) {
+async function opened(routes: Parameters<typeof routedFetch>[0], options: { network?: "mainnet" | "development"; coins?: unknown[]; rules?: object; plan?: (amount: string, itself: boolean, amounts: string) => string } = {}) {
   const scan = new FakeScan();
   const { fetch, seen } = routedFetch({
     "GET /v1/private/status": () => json(STATUS),
@@ -226,8 +226,8 @@ async function opened(routes: Parameters<typeof routedFetch>[0], options: { netw
       return scan;
     },
     privateRules: () => JSON.stringify(options.rules ?? RULES),
-    planPrivateEnter: (_amount: string, _itself: boolean, amounts: string) =>
-      JSON.stringify(JSON.parse(amounts).length ? { inputs: [0], rest_atoms: "0", notes: ["500"] } : { problem: "not_enough" }),
+    planPrivateEnter: options.plan ?? ((_amount: string, _itself: boolean, amounts: string) =>
+      JSON.stringify(JSON.parse(amounts).length ? { inputs: [0], rest_atoms: "0", notes: ["500"] } : { problem: "not_enough" })),
   } as unknown as Bindings;
   const memory = store();
   const root = testFinality({}) as { finalityHeight: () => bigint };
@@ -614,4 +614,45 @@ test("money is prepared only from a scan at the newest head the wallet verified,
   const exit = await notes.exit({ to: "dtrai1other", notes: [3] }, send);
   assert.equal(exit.stage, "pool");
   assert.equal(BigInt(scan.height), highest);
+});
+
+/** The rule every wallet follows: the largest coins first, until they hold the amount and the fee. */
+function largestFirst(amount: string, _itself: boolean, amounts: string): string {
+  const values = (JSON.parse(amounts) as string[]).map((value, index) => [BigInt(value), index] as const)
+    .sort((a, b) => (a[0] > b[0] ? -1 : a[0] < b[0] ? 1 : 0));
+  const needed = BigInt(amount) + 7n;
+  let total = 0n;
+  const inputs: number[] = [];
+  for (const [value, index] of values) {
+    total += value;
+    inputs.push(index);
+    if (total >= needed) return JSON.stringify({ inputs, rest_atoms: (total - needed).toString() });
+  }
+  return JSON.stringify({ problem: "not_enough" });
+}
+
+test("an ENTER takes the smallest coin that covers it, so larger coins stay public", async () => {
+  const coins = [
+    { transactionId: "cd".repeat(48), outputIndex: 1, amount: 67_938_999_750_904n, branch: "receive", index: 4 },
+    { transactionId: "ef".repeat(48), outputIndex: 0, amount: 520n, branch: "change", index: 2 },
+    { transactionId: "ab".repeat(48), outputIndex: 2, amount: 100n, branch: "change", index: 3 },
+  ];
+  const { notes, scan } = await opened({}, { coins, plan: largestFirst });
+  assert.deepEqual(await notes.planEnter({ amount: 500n }), { spentAtoms: 520n, restAtoms: 13n, feeAtoms: 7n });
+  await notes.enter({ amount: 500n, restAtoms: 13n }, send);
+  const request = JSON.parse(scan.given[0]?.[1] ?? "");
+  assert.deepEqual(request.coins.map((coin: { transaction_id: string }) => coin.transaction_id), ["ef".repeat(48)]);
+});
+
+test("an ENTER that only a large coin covers shows its private rest and refuses a changed one", async () => {
+  const coins = [
+    { transactionId: "cd".repeat(48), outputIndex: 1, amount: 67_938_999_750_904n, branch: "receive", index: 4 },
+    { transactionId: "ab".repeat(48), outputIndex: 2, amount: 100n, branch: "change", index: 3 },
+  ];
+  const { notes, scan } = await opened({}, { coins, plan: largestFirst });
+  const plan = await notes.planEnter({ amount: 1_000_000_000n });
+  assert.equal(plan.spentAtoms, 67_938_999_750_904n);
+  assert.equal(plan.restAtoms, 67_938_999_750_904n - 1_000_000_000n - 7n, "the review names what becomes private beyond the amount");
+  await assert.rejects(notes.enter({ amount: 1_000_000_000n, restAtoms: 0n }, send), /coins changed since the review/);
+  assert.equal(scan.given.length, 0, "nothing is prepared when the rest is not the reviewed one");
 });
