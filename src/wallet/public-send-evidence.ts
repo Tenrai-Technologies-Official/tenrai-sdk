@@ -10,6 +10,10 @@ import type {Coin} from "./plan.ts";
 import type {PublicWalletState} from "./wallet-public.ts";
 
 const PROOF_TIMEOUT_MILLIS = 12_000;
+// A wallet opened after a while first walks the finality bridges up to the current head.
+const RECONCILE_HEAD_MILLIS = 60_000;
+// Each expired transfer gets its own budget, so one slow proof leaves the others their turn.
+const RECONCILE_ENTRY_MILLIS = 12_000;
 
 type Scan=InstanceType<Bindings["PrivateScan"]>;
 interface Context {
@@ -26,6 +30,17 @@ function head(scan:Scan,context:Context,chain:string):Head{
   const value=JSON.parse(text) as {chain_id?:unknown;network?:unknown;finalized?:unknown};
   if(value.chain_id!==chain||value.network!==context.network)throw new TypeError("public reconciliation belongs to another chain");
   return {chain_id:chain,network:context.network,finalized:outcomeAnchor(value.finalized)};
+}
+
+/** A signal that aborts after `millis` or with any of `lasting`; `clear` stops its clock. */
+function budget(millis:number,lasting:readonly AbortSignal[]):{signal:AbortSignal;clear():void}{
+  const timer=new AbortController();
+  const clock=setTimeout(()=>timer.abort(new DOMException("the public reconciliation step timed out","TimeoutError")),millis);
+  return {signal:AbortSignal.any([timer.signal,...lasting]),clear:()=>clearTimeout(clock)};
+}
+function isOpen(state:PublicWalletState):boolean{try{state.assertOpen();return true;}catch{return false;}}
+function moved(scan:Scan,context:Context,chain:string,before:Head):boolean{
+  try{return JSON.stringify(head(scan,context,chain))!==JSON.stringify(before);}catch{return true;}
 }
 
 declare const nativeInputBrand:unique symbol;
@@ -166,36 +181,50 @@ export class PublicSendEvidence {
     const state=this.state;state.assertOpen();const journal=state.journal();
     if(!journal||state.open.size===0)return [];
     const session = state.session();
-    const signal = AbortSignal.any([AbortSignal.timeout(PROOF_TIMEOUT_MILLIS), this.#stopped.signal, background, ...(session ? [session.signal] : [])]);
-    signal.throwIfAborted();
-    const scan = await this.#refreshHead(client, signal, false);
+    const lasting = [this.#stopped.signal, background, ...(session ? [session.signal] : [])];
+    const headBudget = budget(RECONCILE_HEAD_MILLIS, lasting);
+    let scan: Scan;
+    try {
+      headBudget.signal.throwIfAborted();
+      scan = await this.#refreshHead(client, headBudget.signal, false);
+    } finally { headBudget.clear(); }
     state.assertOpen();
     const before = head(scan, this.context, journal.chainId);
     const expired=[...state.open.values()].filter((entry)=>BigInt(before.finalized.height)>entry.validUntil);
     if(!expired.length)return [];
     const start=this.#cursor%expired.length;const selected=[...expired.slice(start),...expired.slice(0,start)].slice(0,8);
     this.#cursor=(start+selected.length)%expired.length;const closed:string[]=[];
+    // A stop, a failed restore, an uncertain write or a moved head ends the pass; any other failure leaves its transfer for the next one.
+    const ends=()=>lasting.some((signal)=>signal.aborted)||!isOpen(state)||moved(scan,this.context,journal.chainId,before);
+    let failure:{error:unknown}|undefined;
     for(const original of selected){
-      signal.throwIfAborted();state.assertOpen();
-      const entry=validatePublicTransfer(state.wasm,state.network,{...original,validUntil:original.validUntil.toString()},journal.chainId);
-      const outpoints=entry.spends.map(({key})=>{const [transaction_id,index]=key.split(":");return {transaction_id:transaction_id!,output_index:Number(index)};})
-        .sort((a,b)=>a.transaction_id===b.transaction_id?a.output_index-b.output_index:a.transaction_id<b.transaction_id?-1:1);
-      const request={api_version:1,anchor:before.finalized,outpoints};
-      const answer=await client.proofs.utxoPresence(before.finalized,outpoints,{signal,maxResponseBytes:1024*1024});
-      signal.throwIfAborted();state.assertOpen();
-      await withFinalityProof(this.context.root(),this.context.network,this.context.genesis(),()=>state.wasm.verifyFinalizedUtxoPresence(JSON.stringify(request),JSON.stringify(answer)));
-      if(answer.chain_id!==before.chain_id||answer.network!==before.network||answer.proofs.length!==outpoints.length||JSON.stringify(head(scan,this.context,journal.chainId))!==JSON.stringify(before)||state.open.get(entry.transactionId)!==original)throw new TypeError("the source coverage or original artifact changed");
-      if(answer.proofs.some((proof)=>proof.record===null)){
-        try{await journal.retainUnknown(entry,before.finalized);}catch(error){state.failRestore();throw error;}
-      }
-      state.assertOpen();signal.throwIfAborted();
-      if(JSON.stringify(head(scan,this.context,journal.chainId))!==JSON.stringify(before)||state.open.get(entry.transactionId)!==original)throw new TypeError("the source coverage changed during outcome persistence");
-      state.open.delete(entry.transactionId);
-      try{await state.save();}
-      catch(cause){state.open.set(entry.transactionId,original);state.failRestore();throw new TenraiWalletError("the expired payment closure write is uncertain; reopen its retained journal","unconfirmed",{transactionId:entry.transactionId},{cause});}
-      state.releaseOwned(entry.transactionId,entry.spends.map((spend)=>spend.key));
-      closed.push(entry.transactionId);
+      const step=budget(RECONCILE_ENTRY_MILLIS,lasting);const signal=step.signal;
+      try{
+        signal.throwIfAborted();state.assertOpen();
+        const entry=validatePublicTransfer(state.wasm,state.network,{...original,validUntil:original.validUntil.toString()},journal.chainId);
+        const outpoints=entry.spends.map(({key})=>{const [transaction_id,index]=key.split(":");return {transaction_id:transaction_id!,output_index:Number(index)};})
+          .sort((a,b)=>a.transaction_id===b.transaction_id?a.output_index-b.output_index:a.transaction_id<b.transaction_id?-1:1);
+        const request={api_version:1,anchor:before.finalized,outpoints};
+        const answer=await client.proofs.utxoPresence(before.finalized,outpoints,{signal,maxResponseBytes:1024*1024});
+        signal.throwIfAborted();state.assertOpen();
+        await withFinalityProof(this.context.root(),this.context.network,this.context.genesis(),()=>state.wasm.verifyFinalizedUtxoPresence(JSON.stringify(request),JSON.stringify(answer)));
+        if(answer.chain_id!==before.chain_id||answer.network!==before.network||answer.proofs.length!==outpoints.length||JSON.stringify(head(scan,this.context,journal.chainId))!==JSON.stringify(before)||state.open.get(entry.transactionId)!==original)throw new TypeError("the source coverage or original artifact changed");
+        if(answer.proofs.some((proof)=>proof.record===null)){
+          try{await journal.retainUnknown(entry,before.finalized);}catch(error){state.failRestore();throw error;}
+        }
+        state.assertOpen();signal.throwIfAborted();
+        if(JSON.stringify(head(scan,this.context,journal.chainId))!==JSON.stringify(before)||state.open.get(entry.transactionId)!==original)throw new TypeError("the source coverage changed during outcome persistence");
+        state.open.delete(entry.transactionId);
+        try{await state.save();}
+        catch(cause){state.open.set(entry.transactionId,original);state.failRestore();throw new TenraiWalletError("the expired payment closure write is uncertain; reopen its retained journal","unconfirmed",{transactionId:entry.transactionId},{cause});}
+        state.releaseOwned(entry.transactionId,entry.spends.map((spend)=>spend.key));
+        closed.push(entry.transactionId);
+      }catch(error){
+        if(ends())throw error;
+        failure??={error};
+      }finally{step.clear();}
     }
+    if(!closed.length&&failure)throw failure.error;
     return closed;
   }
   close():Promise<void>{
