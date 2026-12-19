@@ -26,7 +26,7 @@ function fixture(){
   const wasm={PrivateScan:Scan,validateManifest:(text:string)=>text,inspectTransaction:()=>JSON.stringify({transaction_id:digest,body:{transaction_id:digest,chain_id:chain,valid_until_height:"100",inputs:[{transaction_id:id(9),output_index:0}]}}),
     verifyFinalizedUtxoPresence:()=>{events.push("verified");if(invalid)throw new Error("invalid exact presence proof");}} as unknown as Bindings;
   const journal={chainId:chain,async retainUnknown(value:OpenTransfer,anchor:{height:number}){events.push("archive");archived.set(value.transactionId,{entry:value,height:anchor.height});if(failArchive)throw new Error("archive write outcome uncertain");}};
-  const state={wasm,network:"development",open,assertOpen(){if(restoreFailed)throw new Error("restore required");},session:()=>undefined,journal:()=>journal,
+  const state={wasm,network:"development",open,assertOpen(){if(restoreFailed)throw new Error("restore required");},session:()=>undefined,journal:()=>journal,coinHeight:()=>undefined,
     async save(){events.push("active");if(failSave)throw new Error("active write outcome uncertain");},releaseOwned(owner:string,keys:readonly string[]){events.push("release");for(const key of keys)if(claims.get(key)===owner)claims.delete(key);},failRestore(){restoreFailed=true;}} as unknown as PublicWalletState;
   const client={proofs:{async utxoPresence(){events.push("presence");if(proofWait)await proofWait;beforeAnswer();return {network:"development",chain_id:foreign?id(99):chain,proofs:[{record:absent?null:"00".repeat(118)}]};}}} as unknown as TenraiClient;
   const root=testFinality({}) as InstanceType<Bindings["WalletRoot"]>;

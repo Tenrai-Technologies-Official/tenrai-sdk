@@ -40,6 +40,7 @@ export class WalletAddresses {
   #coinInventory:ResumableCoinInventory|undefined;
   #coinCodec:OwnedPublicCoinCodec|undefined;
   #coinChain:string|undefined;
+  #coinHeight: number | undefined;
   #coinScan: { client: TenraiClient; scan: funds.Scan; receive: number; change: number } | undefined;
   readonly #keys: KeyChain;
   readonly coinOptions:Pick<WalletOptions,"publicCoinStore"|"publicCoinMaxCoins"|"publicCoinEventLimit">;
@@ -56,6 +57,7 @@ export class WalletAddresses {
     this.network = network;
     this.account = account;
   }
+  get coinHeight(): number | undefined { return this.#coinHeight; }
   get fingerprint(): string {
     return this.#keys.root().fingerprint();
   }
@@ -252,6 +254,7 @@ export class WalletAddresses {
       this.#coinInventory=await reopenPublicCoins({rebuild,previous:this.#coinInventory,source:publicCoinScanSource(client),observed:observations,factory,codec,
         observe:tracked=>freshPublicCoinObservations(client,tracked),held:this.#held,restore,budget:eventLimit,cancelled:()=>this.#closed});
       this.#coinChain=info.chain_id;
+      this.#coinHeight = this.#coinInventory.finalizedHeight;
       // Restored far-ahead paths also constrain the change index of this exact planning context.
       if(this.#used)for(const branch of ["receive","change"]as const)observed.used[branch]=Math.max(observed.used[branch],this.#used[branch]);
       assert();

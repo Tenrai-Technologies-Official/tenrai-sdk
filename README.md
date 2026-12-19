@@ -47,6 +47,8 @@ Configure a durable finality guard and the account stores before enabling spendi
 
 `prepare` returns a review. Confirm the recipient, amount and fee before `submit`. If submission is ambiguous, keep the original transaction and input reservations. Use `retryPublic` for the retained bytes and `reconcilePublic` for verified settlement. Keep unresolved results available through `unknownPublicOutcomes`.
 
+Call `resend` regularly while transfers are open. It retries unknown transfers and closes those a certified proof shows final, which frees their input reservations once the wallet has read its coins up to that cut.
+
 Private notes use a durable account store and a prover. Check `privateTransfersUsable(await client.privateTransfers.status())` before enabling private spending. The browser prover uses the packaged worker and WASM assets.
 
 See the [Reference Web Wallet](https://github.com/Tenrai-Technologies-Official/tenrai-reference-webwallet) for browser storage and the [native lock guide](NATIVE-LOCKS.md) for conditional spends.

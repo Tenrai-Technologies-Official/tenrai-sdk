@@ -32,7 +32,7 @@ function fixture(proofs:Proof[]){
       body:{transaction_id:transfer(index),chain_id:chain,valid_until_height:"100",inputs:[{transaction_id:input(index),output_index:0}]}});},
     verifyFinalizedUtxoPresence:()=>{}} as unknown as Bindings;
   const journal={chainId:chain,async retainUnknown(){throw new Error("every input here is still unspent");}};
-  const state={wasm,network:"development",open,assertOpen(){},session:()=>undefined,journal:()=>journal,async save(){},
+  const state={wasm,network:"development",open,assertOpen(){},session:()=>undefined,journal:()=>journal,coinHeight:()=>undefined,async save(){},
     releaseOwned(owner:string,keys:readonly string[]){for(const key of keys)if(claims.get(key)===owner)claims.delete(key);},failRestore(){}} as unknown as PublicWalletState;
   const client={proofs:{async utxoPresence(_anchor:unknown,outpoints:{transaction_id:string}[],options:{signal:AbortSignal}){
     const index=proofs.findIndex((_,each)=>input(each)===outpoints[0]!.transaction_id);

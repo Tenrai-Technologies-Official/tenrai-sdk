@@ -20,6 +20,9 @@ import type { OpenTransfer } from "./wallet.ts";
 const PRIORITIES: readonly FeePriority[] = ["minimum", "normal", "priority"];
 const RESEND_MILLIS = 30_000;
 
+/** Transfers this session closed because a certified proof showed them final. */
+export const closedFinal = new WeakSet<OpenTransfer>();
+
 export interface PublicWalletState {
   readonly wasm: Bindings;
   readonly network: Network;
@@ -36,6 +39,8 @@ export interface PublicWalletState {
   scan(client: TenraiClient): Promise<funds.Scan>;
   openCoins(client:TenraiClient,found:funds.Scan):Promise<PublicCoinView>;
   paymentCoins(client: TenraiClient, anchor: { chain: string; height: number }): Promise<{ found: funds.Scan; view: PublicCoinView; reused: boolean }>;
+  /** The cut the wallet's coins were last read to. */
+  coinHeight(): number | undefined;
   resend(client: TenraiClient): Promise<string[]>;
   closed(): boolean;
   failRestore(): void;
@@ -235,6 +240,8 @@ export async function submitPublic(state: PublicWalletState, client: TenraiClien
     await state.save();
     return lifecycle;
   } catch (cause) {
+    // It can be final and closed before a lost answer times out.
+    if (closedFinal.has(entry)) return "finalized";
     entry.needsReview = true;
     if (!state.closed()) {
       try { await state.save(); }

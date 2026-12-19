@@ -138,6 +138,7 @@ export class Wallet {
       assertOpen: () => this.#requirePrivateRestored(), session: () => this.#privateJournal, journal: () => this.#publicJournal,
       save: () => this.#savePublic(),beforeSubmit:until=>this.#publicEvidence.ready(until), scan: (client) => this.#addresses.scan(client), openCoins:(client,found)=>this.#addresses.openCoins(client,found), resend: (client) => this.resend(client),
       paymentCoins: (client, anchor) => this.#addresses.paymentCoins(client, anchor),
+      coinHeight: () => this.#addresses.coinHeight,
       closed: () => this.#closed, failRestore: () => { this.#privateRestoreFailed = true; },
       claimOwned: (id, keys, until) => this.#reservations.claimOwned(id, keys, until),
       releaseOwned: (id, keys) => this.#reservations.releaseOwned(id, keys) };
