@@ -47,6 +47,10 @@
     "prepack": "npm run check"
   },
   "homepage": "https://tenrai-technologies.org/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Tenrai-Technologies-Official/tenrai-sdk.git"
+  },
   "publishConfig": {
     "access": "public"
   },

@@ -4,20 +4,11 @@ TypeScript SDK for Tenrai REST and WebSocket APIs, signed response verification,
 
 ## Install
 
-Use Node.js 22.12 or later in consumers and Node.js 22.18 or later for development. Bundle the SDK for browser use.
-
-Build the npm package from this checkout.
-
 ```sh
-npm ci
-npm pack
+npm install @tenrai/sdk
 ```
 
-Copy the resulting `tenrai-sdk-0.1.1.tgz` to your application and install it there.
-
-```sh
-npm install ./tenrai-sdk-0.1.1.tgz
-```
+Use Node.js 22.12 or later. Bundle the SDK for browser use.
 
 ## Read the chain
 
@@ -54,6 +45,8 @@ Private notes use a durable account store and a prover. Check `privateTransfersU
 See the [Reference Web Wallet](https://github.com/Tenrai-Technologies-Official/tenrai-reference-webwallet) for browser storage and the [native lock guide](NATIVE-LOCKS.md) for conditional spends.
 
 ## Development
+
+Development needs Node.js 22.18 or later.
 
 ```sh
 npm run check
