@@ -1,6 +1,6 @@
 {
   "name": "@tenrai/sdk",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Client for the Tenrai node API: REST, WebSocket streams and signed responses",
   "license": "Apache-2.0",
   "type": "module",
