@@ -146,6 +146,8 @@ test("advisory finality or a later rejection never closes a genuine original wit
     await assert.rejects(wallet.retryPublic(f.client, original.transactionId), { code: "unconfirmed" });
     assert.equal(wallet.openTransfers()[0]?.wireHex, original.wireHex);
     f.routes["GET /v1/transactions/" + original.transactionId + "/status"] = () => json({ api_version: 1, transaction_id: original.transactionId, lifecycle: "finalized" });
+    f.routes["POST /v1/transactions/status"] = () => json({ api_version: 1, unknown: [],
+      statuses: [{ transaction_id: original.transactionId, lifecycle: "finalized", finalized_cut: null }] });
     const start = Date.now(); t.mock.method(Date, "now", () => start + 30_000);
     assert.deepEqual(await wallet.resend(f.client), []);
     assert.equal(wallet.openTransfers()[0]?.resendPaused, true);
